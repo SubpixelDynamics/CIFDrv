@@ -17,6 +17,12 @@ reciprocal depth for projection and perspective-correct texture coordinates.
 The renderer queues draw state and geometry for submission at Unlock.
 Finish queued primitives before touching storage they reference.
 
+Draw all base polygons of a facet before its fog overlay. Both passes walk
+the same polygons in order. Up to 512 vertices can reuse projected geometry
+and texture coordinates within that facet. Fog uses its own pan and scale.
+Polygons crossing the near plane or exceeding the scratch space use the
+regular projection path. Both paths clip to the viewport after shading.
+
 ## Texture lifetime
 
 Tests on Rage Pro with CIF 4.10.1.2640 found that registration succeeded with
@@ -39,7 +45,20 @@ texture's storage alive until it is unregistered.
   allowing uploads. Test on hardware before drawing timing conclusions from
   the host tests.
 
+## Texture conversion
+
+On x86 the renderer checks Unreal's runtime `GIsMMX` flag before using MMX.
+For mips of at least 16 texels, it converts four texels at a time from
+RGBA7 or RGBA8 to RGB565 or RGB1555, and from RGB565 to RGB1555. Each loop
+ends with `EMMS` before returning to code that uses x87 floating point.
+The scalar path handles smaller mips, leftover texels and CPUs without MMX.
+Palette lookups, RGB565 copies and VQT decoding keep their existing paths.
+
 ## VQT sidecars
+
+The negative cache remembers up to 512 missing VQT keys in insertion order.
+A case-insensitive hash selects a bucket. Compare the full key before
+skipping a file lookup, and unlink the oldest entry before reusing its slot.
 
 UVQConv writes a 20-byte header followed by 256 codebook entries and the
 mip index maps. Each entry contains four 16-bit texels. Each byte in a map

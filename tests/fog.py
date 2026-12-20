@@ -4,8 +4,23 @@ from subprocess import run
 frame={}
 exec(Path('tests/frame.py').read_text().split("Path('frame.cpp')")[0],frame)
 s=frame['code']
+s=s.replace("struct FCifProj", "static int projections;\nstruct FCifProj", 1)
+s=s.replace("FCifProj P;\n        P.W", "FCifProj P; ++projections;\n        P.W", 1)
 s=s[:s.index('void UCIFRenderDevice::CifRenderList')]+r'''
+int rings;
 void UCIFRenderDevice::CifRenderList(C3D_VLIST v,int n){
+ if(rings){
+  assert(n==6 || n==12);
+  for(int j=0;j<n;j++){
+   C3D_VTCF* vertex=(C3D_VTCF*)v[j];
+   if(draws>=rings){
+    assert(!State.TMapEnable);
+    assert(vertex->r==(vertex->x==100?40:120) && vertex->a==128);
+   }else assert(State.TMapEnable);
+  }
+  draws+=n/6;
+  return;
+ }
  assert(active && n==6);
  C3D_VTCF* p=(C3D_VTCF*)v[0];
  if(draws==1||draws==3){
@@ -40,6 +55,25 @@ void UCIFRenderDevice::CifRenderList(C3D_VLIST v,int n){
   d.DrawComplexSurface(&frame,surface,f);d.FlushBatch();
  }
  assert(d.StatFogMaps==2 && draws==8);
+ // 128 four-vertex rings fit. The last ring takes the normal fog path.
+ FSavedPoly chain[129];
+ for(int j=0;j<129;j++){
+  chain[j]=poly;chain[j].Next=j<128?chain+j+1:NULL;
+ }
+ f.Polys=chain;
+ BYTE pair[]={10,20,20,64,10,20,60,64};
+ mip.USize=fog.USize=2;mip.DataPtr=pair;
+ fog.UScale=2048;fog.Pan.X=2048;
+ surface.PolyFlags=0;d.tex.bVQ=1;
+ draws=projections=0;rings=129;
+ d.DrawComplexSurface(&frame,surface,f);d.FlushBatch();
+ assert(draws==2*rings && projections==4*(rings+1));
+ // A fully rejected ring must invalidate the previous facet's saved entry.
+ f.Polys=&poly;
+ for(int t=0;t<4;t++)a[t].Point.Z=.5f;
+ draws=projections=0;
+ d.DrawComplexSurface(&frame,surface,f);d.FlushBatch();
+ assert(!draws && !projections);
  return 0;
 }
 '''

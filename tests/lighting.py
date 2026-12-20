@@ -42,6 +42,12 @@ void UCIFRenderDevice::CifRenderList(C3D_VLIST v,int n){
   d.DrawComplexSurface(&frame,surface,f);d.FlushBatch();
   assert(draws==i+1);
  }
+ // A missing lightmap payload must fall back to white even after a lit pass.
+ d.WorldLightFloor=0;d.UseLightmaps=1;surface.LightMap=&lm;
+ expectedLit=1;d.DrawComplexSurface(&frame,surface,f);d.FlushBatch();
+ mip.DataPtr=NULL;expectedLit=0;
+ d.DrawComplexSurface(&frame,surface,f);d.FlushBatch();
+ assert(draws==20);
  return 0;
 }
 '''

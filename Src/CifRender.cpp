@@ -342,12 +342,12 @@ static FORCEINLINE FLOAT CifDepthFromW( FLOAT W )
 static FORCEINLINE FCifProj CifProjectVert( const FSceneNode* Frame, const FVector& View, UBOOL bFlipZ, UBOOL bFlipY )
 {
         FCifProj P;
-        FLOAT RZ = Frame->Proj.Z / View.Z;
+        P.W = 1.0f / View.Z;
+        FLOAT RZ = Frame->Proj.Z * P.W;
         P.X = View.X * RZ + Frame->FX15 + Frame->XB;
         P.Y = View.Y * RZ + Frame->FY15 + Frame->YB;
         if( bFlipY )
                 P.Y = 2.0f * Frame->YB + Frame->Y - P.Y;
-        P.W = 1.0f / View.Z;
         P.Z = CifDepthFromW( P.W );
         if( P.Z < CifDepthMin )
                 CifDepthMin = P.Z;
@@ -389,7 +389,7 @@ static INT CifClipPlane( const C3D_VTCF* In, INT NIn, C3D_VTCF* Out,
         for( i=0; i<NIn; i++ )
 {
                 const C3D_VTCF* A = &In[i];
-                const C3D_VTCF* B = &In[(i+1) % NIn];
+                const C3D_VTCF* B = &In[i+1 == NIn ? 0 : i+1];
                 FLOAT VA = bYAxis ? A->y : A->x;
                 FLOAT VB = bYAxis ? B->y : B->x;
                 FLOAT DA = bKeepLE ? (Plane - VA) : (VA - Plane); // >= 0 inside
@@ -416,17 +416,16 @@ static INT CifClipPlane( const C3D_VTCF* In, INT NIn, C3D_VTCF* Out,
         return NOut;
 }
 
-// Scratch buffers for the four plane passes (must not alias In/Out).
+// Alternate between two buffers. The caller consumes the returned ring
+// before the next clip, either in its own input or in ClipScratchB.
 static C3D_VTCF ClipScratchA[CIF_CLIP_MAX];
 static C3D_VTCF ClipScratchB[CIF_CLIP_MAX];
 
-// Clip the screen-space polygon In (NIn verts) to
-// [XMin,XMax) x [YMin,YMax); returns the resulting vertex count in Out
-// (Out must not alias In).  Returns 0 for empty results.
-static INT CifClipScreenRect( const C3D_VTCF* In, INT NIn, C3D_VTCF* Out,
+static INT CifClipScreenRect( const C3D_VTCF* In, INT NIn, const C3D_VTCF*& Out,
                               FLOAT XMin, FLOAT YMin, FLOAT XMax, FLOAT YMax )
 {
         INT N;
+        Out = In;
         if( NIn <= 0 || NIn > CIF_CLIP_MAX )
                 return 0;
         // Most engine-clipped rings need no new intersections.
@@ -437,18 +436,16 @@ static INT CifClipScreenRect( const C3D_VTCF* In, INT NIn, C3D_VTCF* Out,
                 if( !(V.x>=XMin && V.x<=XMax && V.y>=YMin && V.y<=YMax) ) break;
         }
         if( Inside==NIn )
-        {
-                memcpy(Out,In,NIn*sizeof(C3D_VTCF));
                 return NIn;
-        }
         N = CifClipPlane( In, NIn, ClipScratchA, 0, XMin, 0 );
         if( N < 3 ) return 0;
         N = CifClipPlane( ClipScratchA, N, ClipScratchB, 0, XMax, 1 );
         if( N < 3 ) return 0;
         N = CifClipPlane( ClipScratchB, N, ClipScratchA, 1, YMin, 0 );
         if( N < 3 ) return 0;
-        N = CifClipPlane( ClipScratchA, N, Out, 1, YMax, 1 );
+        N = CifClipPlane( ClipScratchA, N, ClipScratchB, 1, YMax, 1 );
         if( N < 3 ) return 0;
+        Out = ClipScratchB;
         return N;
 }
 
@@ -488,71 +485,80 @@ static FORCEINLINE DWORD CifClearPixel( const FPlane& C, C3D_UINT32 Fmt )
         return ((R >> 3) << 10) | ((G >> 3) << 5) | (B >> 3);
 }
 
-// Unreal lightmaps are normally BGRA7777. Filter colors, never palette
-// indices or the unused padding outside UClamp/VClamp.
-struct FCifLight
+// Prepare once per surface pass. No mip or palette pointers survive the draw.
+struct FCifLightmap
 {
-        FLOAT R, G, B, A;
+        const BYTE* Data;
+        const FColor* Palette;
+        INT Pitch, MaxX, MaxY, Indexed;
+        FLOAT Width, Height, Scale;
 };
 
-static FORCEINLINE FCifLight CifLightTexel( const FTextureInfo* Info, const BYTE* Data, INT Index )
+static INT CifPrepareLightmap( const FTextureInfo* Info, FCifLightmap& Map )
 {
-        FCifLight L;
-        L.A = 0;
-        if( Info->Format == TEXF_P8 )
+        if( !Info || Info->NumMips < 1 || !Info->Mips[0] || !Info->Mips[0]->DataPtr )
+                return 0;
+        if( Info->Format != TEXF_RGBA7 && Info->Format != TEXF_RGBA8 && Info->Format != TEXF_P8 )
+                return 0;
+        const FMipmapBase* Mip = Info->Mips[0];
+        if( Mip->USize < 1 || Mip->VSize < 1 )
+                return 0;
+        Map.Data = (const BYTE*)Mip->DataPtr;
+        Map.Pitch = Mip->USize;
+        Map.MaxX = (Info->UClamp > 0 && Info->UClamp < Mip->USize ? Info->UClamp : Mip->USize)-1;
+        Map.MaxY = (Info->VClamp > 0 && Info->VClamp < Mip->VSize ? Info->VClamp : Mip->VSize)-1;
+        Map.Width = (FLOAT)Info->USize;
+        Map.Height = (FLOAT)Info->VSize;
+        Map.Indexed = Info->Format == TEXF_P8;
+        Map.Palette = Map.Indexed ? Info->Palette : NULL;
+        Map.Scale = Info->Format == TEXF_RGBA8 ? 1.f : 2.f;
+        return 1;
+}
+
+static FORCEINLINE FLOAT CifFilterChannel( INT A, INT B, INT C, INT D, FLOAT X, FLOAT Y, FLOAT Scale )
+{
+        FLOAT Top = A + (B-A)*X;
+        FLOAT Bottom = C + (D-C)*X;
+        return Min(255.f,(Top + (Bottom-Top)*Y)*Scale);
+}
+
+static void CifSampleLightmap( const FCifLightmap& Map, FLOAT U, FLOAT V, C3D_VTCF* Out, INT Fog=0 )
+{
+        FLOAT X = Clamp( U*Map.Width-0.5f, 0.f, (FLOAT)Map.MaxX );
+        FLOAT Y = Clamp( V*Map.Height-0.5f, 0.f, (FLOAT)Map.MaxY );
+        INT X0 = (INT)appFloor(X), Y0 = (INT)appFloor(Y);
+        INT X1 = Min(X0+1,Map.MaxX);
+        INT Row = Y0*Map.Pitch;
+        INT Next = Y0 < Map.MaxY ? Row+Map.Pitch : Row;
+        FLOAT FX = X-X0, FY = Y-Y0;
+        const BYTE* Data = Map.Data;
+        if( !Map.Indexed )
         {
-                BYTE I = Data[Index];
-                const FColor* P = Info->Palette;
-                L.R = P ? P[I].R : I;
-                L.G = P ? P[I].G : I;
-                L.B = P ? P[I].B : I;
+                // BGRA7777 and BGRA8888 share a layout. Only fog needs alpha.
+                const BYTE* A = Data + 4*(Row+X0);
+                const BYTE* B = Data + 4*(Row+X1);
+                const BYTE* C = Data + 4*(Next+X0);
+                const BYTE* D = Data + 4*(Next+X1);
+                Out->r = CifFilterChannel(A[2],B[2],C[2],D[2],FX,FY,Map.Scale);
+                Out->g = CifFilterChannel(A[1],B[1],C[1],D[1],FX,FY,Map.Scale);
+                Out->b = CifFilterChannel(A[0],B[0],C[0],D[0],FX,FY,Map.Scale);
+                if( Fog )
+                        Out->a = CifFilterChannel(A[3],B[3],C[3],D[3],FX,FY,Map.Scale);
+                return;
+        }
+
+        // Filter palette colours, never indices. A missing palette means greyscale.
+        INT I = Data[Row+X0], J = Data[Row+X1], K = Data[Next+X0], L = Data[Next+X1];
+        const FColor* P = Map.Palette;
+        if( P )
+        {
+                Out->r = CifFilterChannel(P[I].R,P[J].R,P[K].R,P[L].R,FX,FY,Map.Scale);
+                Out->g = CifFilterChannel(P[I].G,P[J].G,P[K].G,P[L].G,FX,FY,Map.Scale);
+                Out->b = CifFilterChannel(P[I].B,P[J].B,P[K].B,P[L].B,FX,FY,Map.Scale);
         }
         else
-        {
-                const BYTE* C = Data + 4*Index;
-                L.R = C[2]; L.G = C[1]; L.B = C[0]; L.A = C[3];
-        }
-        return L;
-}
-
-static FORCEINLINE FCifLight CifLightMix( FCifLight A, FCifLight B, FLOAT T )
-{
-        A.R += (B.R-A.R)*T;
-        A.G += (B.G-A.G)*T;
-        A.B += (B.B-A.B)*T;
-        A.A += (B.A-A.A)*T;
-        return A;
-}
-
-static void CifSampleLightmap( FTextureInfo* Info, FLOAT U, FLOAT V, C3D_VTCF* Out, INT Fog=0 )
-{
-        Out->r = Out->g = Out->b = Fog ? 0.f : 255.f;
-        if( Fog ) Out->a=0.f;
-        if( !Info || Info->NumMips < 1 || !Info->Mips[0] || !Info->Mips[0]->DataPtr )
-                return;
-        if( Info->Format != TEXF_RGBA7 && Info->Format != TEXF_P8 && Info->Format != TEXF_RGBA8 )
-                return;
-        FMipmapBase* Mip = Info->Mips[0];
-        INT Pitch = Mip->USize, Rows = Mip->VSize;
-        if( Pitch < 1 || Rows < 1 )
-                return;
-        INT MaxX = (Info->UClamp > 0 && Info->UClamp < Pitch ? Info->UClamp : Pitch)-1;
-        INT MaxY = (Info->VClamp > 0 && Info->VClamp < Rows ? Info->VClamp : Rows)-1;
-        FLOAT X = Clamp( U*Info->USize-0.5f, 0.f, (FLOAT)MaxX );
-        FLOAT Y = Clamp( V*Info->VSize-0.5f, 0.f, (FLOAT)MaxY );
-        INT X0 = (INT)appFloor(X), Y0 = (INT)appFloor(Y);
-        INT X1 = Min(X0+1,MaxX), Y1 = Min(Y0+1,MaxY);
-        const BYTE* Data = (const BYTE*)Mip->DataPtr;
-        FCifLight A = CifLightMix( CifLightTexel(Info,Data,Y0*Pitch+X0),
-                                    CifLightTexel(Info,Data,Y0*Pitch+X1), X-X0 );
-        FCifLight B = CifLightMix( CifLightTexel(Info,Data,Y1*Pitch+X0),
-                                    CifLightTexel(Info,Data,Y1*Pitch+X1), X-X0 );
-        FCifLight L = CifLightMix( A, B, Y-Y0 );
-        FLOAT Scale = Info->Format == TEXF_RGBA8 ? 1.f : 2.f;
-        if( Fog ) Out->a=Min(255.f,L.A*Scale);
-        Out->r = Min(255.f,L.R*Scale);
-        Out->g = Min(255.f,L.G*Scale);
-        Out->b = Min(255.f,L.B*Scale);
+                Out->r = Out->g = Out->b = CifFilterChannel(I,J,K,L,FX,FY,Map.Scale);
+        if( Fog ) Out->a = 0.f;
 }
 
 // Working vertex for complex surfaces (clipped in view space).
@@ -563,11 +569,20 @@ struct FCifCpxVert
         FLOAT   LU, LV;   // lightmap coords, surface-axis world units (pan included)
 };
 // Scratch buffers (file-scope; the device object is not reentrant).
-// 2.2.5: Clipped holds CIF_CLIP_MAX entries - the near clip can grow a
-// 128-vertex ring by one vertex.
-static FCifCpxVert Clipped[CIF_CLIP_MAX];
-// 2.2.5: screen-clip destination for the projected VTCF rings.
-static C3D_VTCF ScreenClipped[CIF_CLIP_MAX];
+// A 128-vertex ring can gain one vertex at the near plane.
+static FCifCpxVert NearScratch[CIF_CLIP_MAX];
+
+// Per-facet scratch, indexed by the same polygon walk in both passes.
+// A crossing polygon needs its own interpolated fog coordinates and uses
+// the regular path. Large facets can still reuse their first 512 vertices.
+struct FCifFogVertex
+{
+        FCifProj P;
+        FLOAT S, T, U, V;
+};
+enum { CIF_FOG_VERTS = 512 };
+static FCifFogVertex FogVertices[CIF_FOG_VERTS];
+static BYTE FogReusable[CIF_FOG_VERTS];
 
 // Primitive submission: consecutive same-state triangles are BATCHED into
 // one ATI3DCIF_RenderPrimList call (genuine ATI3DCIF.H: with C3D_EPRIM_TRI
@@ -775,31 +790,14 @@ void UCIFRenderDevice::SubmitTriangles( C3D_EPRIM Prim, INT NumVerts, const C3D_
                         return;
                 if( BatchNumTris + NeedTris > BatchMaxTris )
                         FlushBatch();
-                // Fan-expand into the pointer list that ATI3DCIF_RenderPrimList
-                // consumes (C3D_EPRIM_TRI: 3 vertices per triangle).
-                INT i, j;
-                for( i=0; i<NeedTris; i++ )
+                // Both quads and fans start with a contiguous triangle.
+                C3D_VTCF* Dest = BatchVerts + BatchNumTris*3;
+                memcpy( Dest, Buf, 3*sizeof(C3D_VTCF) );
+                for( INT i=1; i<NeedTris; i++ )
                 {
-                        INT Idx[3];
-                        if( Prim == C3D_EPRIM_QUAD )
-                        {
-                                static const INT QuadIdx[6] = { 0,1,2, 0,2,3 };
-                                Idx[0] = QuadIdx[i*3+0];
-                                Idx[1] = QuadIdx[i*3+1];
-                                Idx[2] = QuadIdx[i*3+2];
-                        }
-                        else
-                        {
-                                Idx[0] = 0;
-                                Idx[1] = i + 1;
-                                Idx[2] = i + 2;
-                        }
-                        for( j=0; j<3; j++ )
-                        {
-                                C3D_VTCF* V = &BatchVerts[(BatchNumTris + i)*3 + j];
-                                *V = Buf[Idx[j]];
-                                BatchPtrs[(BatchNumTris + i)*3 + j] = (void*) V;
-                        }
+                        Dest += 3;
+                        Dest[0] = Buf[0];
+                        memcpy( Dest+1, Buf+i+1, 2*sizeof(C3D_VTCF) );
                 }
                 BatchNumTris += NeedTris;
                 return;
@@ -841,7 +839,13 @@ void UCIFRenderDevice::FlushBatch()
         }
         C3D_EPRIM Prim = C3D_EPRIM_TRI;
         CifSetState( C3D_ERS_PRIM_TYPE, &Prim );
-        CifRenderList( BatchPtrs, (C3D_UINT32)( BatchNumTris * 3 ) );
+        // Recording copies BatchVerts directly. SubmitFrame builds the
+        // pointer list once the frame's vertex storage has stopped moving.
+        const INT Count = BatchNumTris * 3;
+        if( !Recording )
+                for( INT i=0; i<Count; i++ )
+                        BatchPtrs[i] = BatchVerts+i;
+        CifRenderList( BatchPtrs, (C3D_UINT32)Count );
         StatBatches++;
         BatchNumTris = 0;
 }
@@ -1760,7 +1764,7 @@ static INT CifClipNearCpx( const FCifCpxVert* In, INT NIn, FCifCpxVert* Out )
         for( INT i=0; i<NIn; i++ )
         {
                 const FCifCpxVert& A = In[i];
-                const FCifCpxVert& B = In[(i+1) % NIn];
+                const FCifCpxVert& B = In[i+1 == NIn ? 0 : i+1];
                 FLOAT dA = A.View.Z - CIF_NEAR_CLIP;
                 FLOAT dB = B.View.Z - CIF_NEAR_CLIP;
                 if( dA >= 0.0f && NOut < CIF_CLIP_MAX )
@@ -1837,20 +1841,27 @@ void UCIFRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surf
                 && (Surface.PolyFlags & (PF_Translucent|PF_Modulated|PF_Highlighted))
                 ? Surface.Texture->MaxColor : NULL;
         FTextureInfo* Fog = SupportsFogMaps ? Surface.FogMap : NULL;
-        if( Fog && (Fog->NumMips<1 || !Fog->Mips[0] || !Fog->Mips[0]->DataPtr
-                || !Fog->USize || !Fog->VSize || !Fog->UScale || !Fog->VScale
-                || (Fog->Format!=TEXF_RGBA7 && Fog->Format!=TEXF_RGBA8)) )
+        FTextureInfo* LM = (UseLightmaps && !(Surface.PolyFlags & PF_Unlit)
+                && (!Tex->bVQ || VQModulate)) ? Surface.LightMap : NULL;
+        FCifLightmap FogMap;
+        FLOAT FogUPan=0, FogVPan=0;
+        if( Fog && (!Fog->USize || !Fog->VSize || !Fog->UScale || !Fog->VScale
+                || !CifPrepareLightmap(Fog,FogMap) || FogMap.Indexed) )
                 Fog=NULL;
-        FTextureInfo* LM = (UseLightmaps && !(Surface.PolyFlags & PF_Unlit)) ? Surface.LightMap : NULL;
-        if( (Tex->bVQ && !VQModulate) || (LM && (!LM->USize || !LM->VSize || !LM->UScale || !LM->VScale)) )
-                LM = NULL;
-        // Complete all base polygons first, then draw a premultiplied
-        // fog overlay with the fog map's own scale and pan. No VRAM upload.
+        if( Fog )
+        {
+                FogUPan = Fog->Pan.X - 0.5f * Fog->UScale;
+                FogVPan = Fog->Pan.Y - 0.5f * Fog->VScale;
+        }
+        // Keep all base polygons ahead of the fog overlay for correct blending.
         for( INT Pass=0; Pass<(Fog?2:1); Pass++ )
         {
+                INT FogOffset=0;
+                FCifLightmap Map;
                 if( Pass )
                 {
                         LM=Fog;
+                        Map=FogMap;
                         SetTMapEnable(0,NULL);
                         SetTexOp(C3D_ETEXOP_NONE);
                         SetTMapLight(C3D_ETL_NONE);
@@ -1858,13 +1869,16 @@ void UCIFRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surf
                         SetZMode((Surface.PolyFlags & PF_Masked) ? C3D_EZCMP_EQUAL : C3D_EZCMP_LEQUAL,C3D_EZMODE_TESTON);
                         StatFogMaps++;
                 }
+                else if( LM && (!LM->USize || !LM->VSize || !LM->UScale || !LM->VScale
+                        || !CifPrepareLightmap(LM,Map)) )
+                        LM=NULL;
                 const FLOAT LightWeight = (100 - WorldLightFloor) * 0.01f;
                 FLOAT LUPan=0, LVPan=0, LUMult=0, LVMult=0;
                 if( LM )
                 {
                         // GL lightmap path passes PanBias=-0.5 (half-texel offset).
-                        LUPan  = LM->Pan.X - 0.5f * LM->UScale;
-                        LVPan  = LM->Pan.Y - 0.5f * LM->VScale;
+                        LUPan  = Pass ? FogUPan : LM->Pan.X - 0.5f * LM->UScale;
+                        LVPan  = Pass ? FogVPan : LM->Pan.Y - 0.5f * LM->VScale;
                         LUMult = 1.0f / (LM->UScale * LM->USize);
                         LVMult = 1.0f / (LM->VScale * LM->VSize);
                 }
@@ -1875,62 +1889,102 @@ void UCIFRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surf
                                 continue;
                         if(!Pass) StatPolys++;
 
-                        // Build the working vertex list from camera-space points.
-                        FCifCpxVert Src[CIF_MAX_POLY+1];
-                        INT i;
-                        for( i=0; i<Poly->NumPts; i++ )
+                        FCifCpxVert Src[CIF_MAX_POLY];
+                        const FCifCpxVert* Clipped = Src;
+                        INT i, N = Poly->NumPts, NV = 0;
+                        const INT Start = FogOffset;
+                        FCifFogVertex* Save = NULL;
+                        if( Fog && FogOffset+N <= CIF_FOG_VERTS )
                         {
-                                const FVector& W = Poly->Pts[i]->Point;
-                                // FSavedPoly contains FTransform points already in camera space.
-                                Src[i].View = W;
-                                Src[i].U    = (Facet.MapCoords.XAxis | W) - UDot - UPan;
-                                Src[i].V    = (Facet.MapCoords.YAxis | W) - VDot - VPan;
-                                if( LM )
+                                FogOffset += N;
+                                if( Pass && FogReusable[Start] )
                                 {
-                                        Src[i].LU = (Facet.MapCoords.XAxis | W) - UDot - LUPan;
-                                        Src[i].LV = (Facet.MapCoords.YAxis | W) - VDot - LVPan;
+                                        for( i=0; i<N; i++ )
+                                        {
+                                                const FCifFogVertex& F = FogVertices[Start+i];
+                                                C3D_VTCF* V = &Verts[i];
+                                                V->x = F.P.X; V->y = F.P.Y; V->z = F.P.Z; V->w = F.P.W;
+                                                V->s = F.S; V->t = F.T;
+                                                CifSampleLightmap( Map, F.U*LUMult, F.V*LVMult, V, 1 );
+                                        }
+                                        NV = N;
                                 }
-                                else
+                                else if( !Pass )
                                 {
-                                        Src[i].LU = Src[i].LV = 0;
+                                        Save = FogVertices + Start;
+                                        FogReusable[Start] = 0;
                                 }
                         }
-
-                        // Near-clip in view space, project, build CIF vertices.
-                        INT N = CifClipNearCpx( Src, Poly->NumPts, Clipped );
-                        if( N < 3 )
-                                continue;
-                        INT NV = 0;
-                        for( i=0; i<N && NV<CIF_MAX_VERTS-2; i++ )
+                        if( !NV )
                         {
-                                FCifProj P = CifProjectVert( Frame, Clipped[i].View, FlipZ, FlipY );
-                                C3D_VTCF* V = &Verts[NV++];
-                                V->x = P.X;  V->y = P.Y;  V->z = P.Z;  V->w = P.W;
-                                V->s = Clipped[i].U * UMult * P.W;
-                                V->t = Clipped[i].V * VMult * P.W;
-                                if( LM )
+                                // Build the working vertex list from camera-space points.
+                                INT NeedsClip = 0;
+                                for( i=0; i<Poly->NumPts; i++ )
                                 {
-                                        CifSampleLightmap( LM, Clipped[i].LU * LUMult, Clipped[i].LV * LVMult, V, Pass );
-                                        // Blend toward unlit white before clipping. Keep full light unchanged.
-                                        if( !Pass && WorldLightFloor )
+                                        const FVector& W = Poly->Pts[i]->Point;
+                                        // FSavedPoly contains FTransform points already in camera space.
+                                        if( !(W.Z >= CIF_NEAR_CLIP) ) NeedsClip = 1;
+                                        Src[i].View = W;
+                                        const FLOAT MapU = (Facet.MapCoords.XAxis | W) - UDot;
+                                        Src[i].U  = MapU - UPan;
+                                        Src[i].LU = LM ? MapU - LUPan : 0.f;
+                                        const FLOAT MapV = (Facet.MapCoords.YAxis | W) - VDot;
+                                        Src[i].V  = MapV - VPan;
+                                        Src[i].LV = LM ? MapV - LVPan : 0.f;
+                                        if( Save )
                                         {
-                                                V->r = 255.f - (255.f - V->r) * LightWeight;
-                                                V->g = 255.f - (255.f - V->g) * LightWeight;
-                                                V->b = 255.f - (255.f - V->b) * LightWeight;
+                                                Save[i].U = MapU - FogUPan;
+                                                Save[i].V = MapV - FogVPan;
                                         }
                                 }
-                                else
-                                        V->r = V->g = V->b = 255.f;
-                                if( !Pass )
+
+                                // Project the original ring directly unless it crosses the near plane.
+                                if( NeedsClip )
                                 {
-                                        if( Norm )
-                                        {
-                                                if(Norm->R) V->r *= Norm->R*(1.f/255.f);
-                                                if(Norm->G) V->g *= Norm->G*(1.f/255.f);
-                                                if(Norm->B) V->b *= Norm->B*(1.f/255.f);
-                                        }
-                                        V->a = (Surface.PolyFlags & PF_Translucent) ? 128.0f : 255.0f;
+                                        Save = NULL;
+                                        N = CifClipNearCpx( Src, N, NearScratch );
+                                        if( N < 3 )
+                                                continue;
+                                        Clipped = NearScratch;
                                 }
+                                for( i=0; i<N && NV<CIF_MAX_VERTS-2; i++ )
+                                {
+                                        FCifProj P = CifProjectVert( Frame, Clipped[i].View, FlipZ, FlipY );
+                                        C3D_VTCF* V = &Verts[NV++];
+                                        V->x = P.X;  V->y = P.Y;  V->z = P.Z;  V->w = P.W;
+                                        V->s = Clipped[i].U * UMult * P.W;
+                                        V->t = Clipped[i].V * VMult * P.W;
+                                        if( Save )
+                                        {
+                                                Save[i].P = P;
+                                                Save[i].S = V->s;
+                                                Save[i].T = V->t;
+                                        }
+                                        if( LM )
+                                        {
+                                                CifSampleLightmap( Map, Clipped[i].LU * LUMult, Clipped[i].LV * LVMult, V, Pass );
+                                                // Blend toward unlit white before clipping. Keep full light unchanged.
+                                                if( !Pass && WorldLightFloor )
+                                                {
+                                                        V->r = 255.f - (255.f - V->r) * LightWeight;
+                                                        V->g = 255.f - (255.f - V->g) * LightWeight;
+                                                        V->b = 255.f - (255.f - V->b) * LightWeight;
+                                                }
+                                        }
+                                        else
+                                                V->r = V->g = V->b = 255.f;
+                                        if( !Pass )
+                                        {
+                                                if( Norm )
+                                                {
+                                                        if(Norm->R) V->r *= Norm->R*(1.f/255.f);
+                                                        if(Norm->G) V->g *= Norm->G*(1.f/255.f);
+                                                        if(Norm->B) V->b *= Norm->B*(1.f/255.f);
+                                                }
+                                                V->a = (Surface.PolyFlags & PF_Translucent) ? 128.0f : 255.0f;
+                                        }
+                                }
+                                if( Save ) FogReusable[Start] = 1;
                         }
                         // 2.2.5: SCREEN-SPACE PRE-CLIP to the scene-frame rectangle
                         // (ATI3DCIF.H "Current Restrictions": coordinates must be
@@ -1942,6 +1996,7 @@ void UCIFRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surf
                         // field is screen-space linear, so the edge interpolation is
                         // exact (see CifClipScreenRect).  The frame rect is inside
                         // the SDK's X/Y bounds at every resolution offered.
+                        const C3D_VTCF* ScreenClipped;
                         INT NC = CifClipScreenRect( Verts, NV, ScreenClipped,
                                         (FLOAT) Frame->XB, (FLOAT) Frame->YB,
                                         (FLOAT)( Frame->XB + Frame->X ),
@@ -2095,6 +2150,7 @@ void UCIFRenderDevice::DrawGouraudPolygon( FSceneNode* Frame, FTextureInfo& Info
                 // (same SDK restriction as DrawComplexSurface; sprites and
                 // coronas can also project past the documented coordinate
                 // range when they cross the near plane).
+                const C3D_VTCF* ScreenClipped;
                 INT NC = CifClipScreenRect( Verts, NV, ScreenClipped,
                                 (FLOAT) Frame->XB, (FLOAT) Frame->YB,
                                 (FLOAT)( Frame->XB + Frame->X ),
@@ -2140,6 +2196,7 @@ void UCIFRenderDevice::DrawGouraudPolygon( FSceneNode* Frame, FTextureInfo& Info
                 }
                 if( NF >= 3 )
                 {
+                        const C3D_VTCF* ScreenClipped;
                         INT NC = CifClipScreenRect( Verts, NF, ScreenClipped,
                                         (FLOAT) Frame->XB, (FLOAT) Frame->YB,
                                         (FLOAT)( Frame->XB + Frame->X ),

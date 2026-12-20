@@ -126,6 +126,13 @@ struct UCIFRenderDevice {
 };
 '''+cut('struct FCifProj','static FORCEINLINE FLOAT CifZmap')+cut('struct FCifCpxVert','enum ECifCachedGroup')+cut('enum ECifCachedGroup','UBOOL UCIFRenderDevice::Init(')+cut('UBOOL UCIFRenderDevice::BeginPass','// Negative kinds')+cut('void UCIFRenderDevice::ClearZ','void UCIFRenderDevice::EndFlash')+cut('void UCIFRenderDevice::SetupFilter','/*----')+cut('static INT CifClipNearCpx','// Texture acquisition')+cut('void UCIFRenderDevice::DrawComplexSurface','/*----')+r'''
 void UCIFRenderDevice::CifRenderList(C3D_VLIST v,int n){
+ if(Recording){
+  const int order[]={0,1,2,0,2,3,4,5,6};
+  assert(n==9);
+  for(int j=0;j<n;j++)assert(!v[j] && BatchVerts[j].x==order[j]);
+  return;
+ }
+ for(int j=0;j<n;j++)assert(v[j]==BatchVerts+j);
  assert(active && n==6 && State.TMapEnable && State.TMapHandle==tex.hTX);
  assert(State.ZCmp==C3D_EZCMP_LEQUAL && State.ZMode==C3D_EZMODE_TESTON_WRITEZ);
  assert(State.BlendSrc==C3D_EASRC_ONE && State.BlendDst==C3D_EADST_ZERO);
@@ -174,6 +181,55 @@ int main(){
  assert(dd.DepthFillZ(0,0,400) && dd.ZPitchPixels==400 && !z.z[100][400] && z.z[299][399]==42);
  dd.ManualZ=0;dd.ZPitchPixels=416;dd.Width=401;
  assert(d.BeginPass(1,0) && !d.bHasZBuffer && off==1);
+ // Inspect the queued fan before a flush. Vertices on the near plane
+ // must bypass the scratch buffer, while both crossing edges need clipping.
+ {
+  static UCIFRenderDevice world;
+  world.BatchVerts=pool;world.BatchPtrs=ptr;world.BatchMaxTris=4;
+  world.bFrameActive=1;world.tex.hTX=&ti;
+  for(int q=0;q<4;q++){
+   a[q].Point.X=(q==1||q==2)?.25f:-.25f;
+   a[q].Point.Y=q>1?.25f:-.25f;
+   a[q].Point.Z=1;
+  }
+  NearScratch[0].View.Z=-99;
+  world.DrawComplexSurface(&frame,surface,f);
+  assert(world.BatchNumTris==2 && NearScratch[0].View.Z==-99);
+  assert(pool[0].w==1 && pool[0].x==150 && pool[0].y==100);
+  world.BatchNumTris=0;
+  for(int m=0;m<4;m++)a[m].Point.Z=m?1.5f:.5f;
+  world.DrawComplexSurface(&frame,surface,f);
+  assert(world.BatchNumTris==3 && NearScratch[0].View.Z==1);
+  assert(pool[0].w==1 && pool[0].x==200 && pool[0].y==100);
+  assert(pool[8].w==1 && pool[8].x==150 && pool[8].y==150);
+  world.BatchNumTris=0;
+  for(int b=0;b<4;b++)a[b].Point.Z=.5f;
+  world.DrawComplexSurface(&frame,surface,f);
+  assert(!world.BatchNumTris);
+ }
+ // Compare reciprocal reuse against direct projection at non-power-of-two depths.
+ for(int k=1;k<=4096;k++){
+  FVector pt={k*.37f,-k*.51f,k*1.23f};
+  FCifProj p=CifProjectVert(&frame,pt,k&1,k&2);
+  float rz=frame.Proj.Z/pt.Z;
+  float y=pt.Y*rz+frame.FY15;
+  assert(fabs(p.X-(pt.X*rz+frame.FX15))<.0001f);
+  assert(fabs(p.Y-((k&2)?frame.Y-y:y))<.0001f);
+  assert(fabs(p.W*pt.Z-1.f)<.000001f);
+ }
+ {
+  static UCIFRenderDevice batch;
+  batch.BatchVerts=pool;batch.BatchPtrs=ptr;batch.BatchMaxTris=4;
+  C3D_VTCF src[7]={0};
+  memset(ptr,0,sizeof(ptr));
+  for(int j=0;j<7;j++)src[j].x=(float)j;
+  batch.Recording=batch.bFrameActive=1;
+  batch.SubmitTriangles(C3D_EPRIM_QUAD,4,src);
+  batch.SubmitTriangles(C3D_EPRIM_TRI,3,src+4);
+  batch.FlushBatch();
+  assert(!batch.BatchNumTris && batch.StatBatches==1);
+  batch.Recording=batch.bFrameActive=0;
+ }
  return 0;
 }
 '''

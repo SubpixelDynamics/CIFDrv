@@ -39,18 +39,43 @@ code+=take('static INT CifClipGouraud','void UCIFRenderDevice::DrawGouraudPolygo
 code+=take('void UCIFRenderDevice::SubmitTriangles','/*----')
 code+='''
 int main(){
-    C3D_VTCF v[6]={0},out[CIF_CLIP_MAX];
+    C3D_VTCF v[6]={0};
+    const C3D_VTCF* out;
     BYTE pixels[16]={10,20,30,127, 20,30,40,0, 30,40,50,99, 40,50,60,22};
     FMipmapBase mip={2,2,pixels};
     FTextureInfo f={0};f.Mips[0]=&mip; f.NumMips=1;f.USize=f.VSize=2;f.Format=TEXF_RGBA7;
-    CifSampleLightmap(&f,.5f,.5f,v);
-    assert(v->r==90 && v->g==70 && v->b==50);
-    f.UClamp=1;CifSampleLightmap(&f,1.f,-1.f,v);
+    FCifLightmap map;
+    assert(CifPrepareLightmap(&f,map));
+    v->a=37;
+    CifSampleLightmap(map,.5f,.5f,v);
+    assert(v->r==90 && v->g==70 && v->b==50 && v->a==37);
+    CifSampleLightmap(map,.5f,.5f,v,1);
+    assert(v->a==124);
+    f.UClamp=1;
+    assert(CifPrepareLightmap(&f,map));
+    CifSampleLightmap(map,1.f,-1.f,v);
     assert(v->r==60 && v->g==40 && v->b==20);
+    f.Format=TEXF_RGBA8;
+    assert(CifPrepareLightmap(&f,map));
+    CifSampleLightmap(map,1.f,.5f,v,1);
+    assert(v->r==40 && v->g==30 && v->b==20 && v->a==113);
+    // The right column is padding. A vertical sample must use the mip pitch.
+    CifSampleLightmap(map,1.f,1.f,v,1);
+    assert(v->r==50 && v->g==40 && v->b==30 && v->a==99);
     FColor palette[256];palette[10]=FColor(0,0,100);palette[20]=FColor(100,0,0);
-    f.Palette=palette;f.Format=TEXF_P8;f.UClamp=2;
-    CifSampleLightmap(&f,.5f,.25f,v);
+    f.Palette=palette;f.Format=TEXF_P8;f.UClamp=2;f.VClamp=1;
+    assert(CifPrepareLightmap(&f,map));
+    CifSampleLightmap(map,.5f,.25f,v);
     assert(v->r==100 && v->g==0 && v->b==100);
+    f.Palette=NULL;
+    assert(CifPrepareLightmap(&f,map));
+    CifSampleLightmap(map,.5f,2.f,v);
+    assert(v->r==30 && v->g==30 && v->b==30);
+    f.Format=TEXF_RGB16;assert(!CifPrepareLightmap(&f,map));
+    f.Format=TEXF_RGBA7;mip.USize=0;assert(!CifPrepareLightmap(&f,map));
+    mip.USize=2;mip.DataPtr=NULL;assert(!CifPrepareLightmap(&f,map));
+    f.Mips[0]=NULL;assert(!CifPrepareLightmap(&f,map));
+    assert(!CifPrepareLightmap(NULL,map));
     FTransTexture pts[3]={0},cross[136],*in[3]={pts,pts+1,pts+2},*ring[136];
     pts[0].Point.Z=0;pts[1].Point.Z=pts[2].Point.Z=2;pts[1].U=8;
     pts[1].Fog.W=1;pts[1].Light.X=.75f;
@@ -61,7 +86,7 @@ int main(){
     v[0].x=-1;v[0].y=0;v[1].x=1;v[1].y=0;v[2].x=0;v[2].y=1;v[1].s=2;
     assert(CifClipScreenRect(v,3,out,0,0,1,1)==3 && out[0].s==1);
     for(int c=0;c<6;c++){v[c].x=(float)c;v[c].y=3;v[c].a=(float)c;v[c].s=123;}
-    assert(CifClipScreenRect(v,6,out,0,0,320,240)==6 && !memcmp(v,out,sizeof(v)));
+    assert(CifClipScreenRect(v,6,out,0,0,320,240)==6 && out==v);
     UCIFRenderDevice dev={0};dev.bFrameActive=1;
     for(int i=0;i<6;i++)v[i].x=(float)i;
     dev.SubmitTriangles(C3D_EPRIM_TRI,6,v);assert(dev.Strips==4);

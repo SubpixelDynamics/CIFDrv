@@ -18,7 +18,74 @@ PFN_ATI3DCIF_TextureUnreg FCifApi::TextureUnreg=unreg;
 PFN_ATI3DCIF_TexturePaletteCreate FCifApi::TexturePaletteCreate=palette;
 PFN_ATI3DCIF_TexturePaletteDestroy FCifApi::TexturePaletteDestroy=destroy;
 void FCifApi::LogError(const char*){}
+static void checkRGB16(){
+    static WORD src[65536],dst[65536];
+    FMipmapBase mip={256,256,src};
+    for(int n=0;n<65536;n++)src[n]=(WORD)n;
+    for(int mode=0;mode<4;mode++){
+        C3D_ETEXFMT fmt=(mode&1)?C3D_ETF_RGB1555:C3D_ETF_RGB565;
+        int masked=mode&2;
+        CifConvertMipDisplay(&mip,NULL,TEXF_RGB16,fmt,dst,masked);
+        for(int i=0;i<65536;i++){
+            int r=i>>11,g=(i>>5)&63,b=i&31;
+            WORD ref=CifPackDisplay((r<<3)|(r>>2),(g<<2)|(g>>4),(b<<3)|(b>>2),fmt);
+            if(masked && fmt==C3D_ETF_RGB1555)ref|=0x8000;
+            assert(dst[i]==ref);
+        }
+    }
+}
+#if defined(_MSC_VER) && defined(_M_IX86)
+static void checkMMX(){
+    if(!IsProcessorFeaturePresent(PF_MMX_INSTRUCTIONS_AVAILABLE)){
+        puts("MMX unavailable, scalar checks only");
+        return;
+    }
+    GIsMMX=1;
+    checkRGB16();
+    // Compare all source bytes, including unusual RGBA7 high bits and zero
+    // alpha. Vary the alignment, threshold and every possible scalar tail.
+    static DWORD pixels[4096+4];
+    static WORD expected[4096+8],actual[4096+8];
+    const INT formats[]={TEXF_RGBA7,TEXF_RGBA8,TEXF_RGB16,TEXF_P8};
+    const INT sizes[]={1,3,4,15,16,17,18,19,63,256,4096};
+    WORD palette[256];
+    for(int p=0;p<256;p++)palette[p]=(WORD)(p*193);
+    DWORD seed=123;
+    for(int j=0;j<4100;j++){
+        seed=seed*1664525u+1013904223u;
+        pixels[j]=(j%4)?seed:(seed&0xffffff);
+    }
+    for(int f=0;f<4;f++)
+    for(int mode=0;mode<4;mode++)
+    for(int offset=0;offset<4;offset++)
+    for(int k=0;k<sizeof(sizes)/sizeof(sizes[0]);k++){
+        FMipmapBase mip={sizes[k],1,pixels+offset};
+        C3D_ETEXFMT fmt=(mode&1)?C3D_ETF_RGB1555:C3D_ETF_RGB565;
+        memset(expected,0x5a,sizeof(expected));
+        memset(actual,0x5a,sizeof(actual));
+        GIsMMX=0;
+        CifConvertMipDisplay(&mip,palette,formats[f],fmt,expected+offset+1,mode&2);
+        GIsMMX=1;
+        CifConvertMipDisplay(&mip,palette,formats[f],fmt,actual+offset+1,mode&2);
+        assert(!memcmp(actual,expected,sizeof(actual)));
+        // An omitted EMMS leaves the x87 stack full.
+        int result;
+        __asm {
+            fld1
+            fistp result
+        }
+        assert(result==1);
+    }
+    GIsMMX=0;
+    puts("MMX/scalar conversion, bounds and x87 checks passed");
+}
+#endif
+
 int main(){
+    checkRGB16();
+#if defined(_MSC_VER) && defined(_M_IX86)
+    checkMMX();
+#endif
     FCifDDraw dd;
     FCifTextureCache c;
     assert(c.Init(1,0,0,0,0,&dd,C3D_EPF_RGB565,NULL,NULL));
@@ -100,10 +167,31 @@ int main(){
     assert(fread(expected,1,256,src)==256 && !memcmp(data,expected,256));fclose(src);free(data);
     assert(!CifLoadVQT(file,book,&count,&w,&h,offsets,sizes,&data,&bytes,&reason,0,32,16,&mask) && reason==9);
     assert(c.Init(1,0,0,0,0,&dd,C3D_EPF_RGB1555,NULL,NULL));
+    // Force two keys into one bucket, then evict the older one.
+    char collision[40];
+    for(int x=0;x<10000;x++){
+        sprintf(collision,"Wall%d",x);
+        if(c.VQMissBucket(collision)==c.VQMissBucket("Brick"))break;
+    }
+    assert(c.VQMissBucket(collision)==c.VQMissBucket("Brick"));
+    c.RememberVQMiss("Brick");
+    c.RememberVQMiss("bRiCk");
+    assert(c.VQMissNum==1 && c.IsVQMiss("BRICK") && !c.IsVQMiss(collision));
+    c.RememberVQMiss(collision);
+    char oversized[261];memset(oversized,'Q',260);oversized[260]=0;
+    c.RememberVQMiss(oversized);assert(c.VQMissNum==2);
     for(int k=0;k<520;k++){
+        if(k==511)assert(!c.IsVQMiss("Brick") && c.IsVQMiss(collision));
         char key[32];sprintf(key,"Key%d",k);c.RememberVQMiss(key);
     }
     assert(c.IsVQMiss("Key519") && c.IsVQMiss("Key8") && !c.IsVQMiss("Key7"));
+    for(int round=520;round<2050;round++){
+        char key[32];sprintf(key,"Key%d",round);
+        c.RememberVQMiss(key);
+        sprintf(key,"key%d",round-512);assert(!c.IsVQMiss(key));
+        sprintf(key,"KEY%d",round-511);assert(c.IsVQMiss(key));
+    }
+    assert(c.VQMissNum==512);
     c.SetVQPlace(0);assert(CopyFileA(file,"Synthetic.VQT",TRUE));
     UTexture texture;
     f.Texture=&texture; f.CacheID=3000; f.bParametric=1;

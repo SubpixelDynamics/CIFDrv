@@ -90,6 +90,16 @@ It uses the game's original textures when a converted texture is unavailable.
    matching game's `System` folder on the Windows 98 PC. Keep the original
    texture packages.
 
+## Running in 86Box
+
+The [unofficial 86Box Unreal CIF build 52414745 for Windows x64](https://github.com/SubpixelDynamics/86Box/releases/tag/unreal-cif-build-52414745)
+includes Rage Pro emulation optimisations. Extract the entire ZIP and run
+`86Box.exe` with a copy of your VM. Supply your own ROMs, Windows 98, ATI
+drivers and game files. Install CIFDrv inside the guest as described above.
+
+For the tested machine configuration and setup instructions, see the
+[86Box Unreal CIF guide](https://github.com/SubpixelDynamics/86Box/blob/unreal-cif-build-52414745/UNREAL-CIF.md).
+
 ## Troubleshooting
 
 Change these settings under `[CIFDrv.CIFRenderDevice]` and restart the game.

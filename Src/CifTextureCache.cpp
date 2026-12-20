@@ -116,6 +116,7 @@ FCifTextureCache::FCifTextureCache()
         VQNoFile         = 0;
         VQLoadFails      = 0;
         VQRealtimeSkips  = 0;
+        appMemzero( VQMissHead, sizeof(VQMissHead) );
         VQMissNum = VQMissNext = 0;
         HashBuckets      = NULL;
         HashSize         = 0;
@@ -166,6 +167,7 @@ C3D_BOOL FCifTextureCache::Init( INT InMaxCacheMB, INT InUseMipmaps, INT InNoVQ,
         VQNoFile         = 0;
         VQLoadFails      = 0;
         VQRealtimeSkips  = 0;
+        appMemzero( VQMissHead, sizeof(VQMissHead) );
         VQMissNum = VQMissNext = Evictions = VQRegOK = RegOK = TotalRgbEqBytes = 0;
         MaxTextures    = 2048;
         Textures = (FCifTexture**) appMalloc( MaxTextures * sizeof(FCifTexture*), TEXT("CIFDrv_TextureCache") );
@@ -745,6 +747,102 @@ static inline WORD CifPackDisplay( INT R, INT G, INT B, C3D_ETEXFMT Fmt )
         return (WORD)( ((R >> 3) << 10) | ((G >> 3) << 5) | (B >> 3) );
 }
 
+#if defined(_MSC_VER) && defined(_M_IX86)
+// Original MMX only. Both loops take a positive multiple of four texels.
+// Keep the entire MMX region inside one asm block and restore x87 on exit.
+static void CifMMX565To1555( const BYTE* Src, WORD* Dst, INT Count, INT Masked )
+{
+        const QWORD Blue = 0x001f001f001f001fui64;
+        const QWORD RedGreen = 0x7fe07fe07fe07fe0ui64;
+        const QWORD Alpha = Masked ? 0x8000800080008000ui64 : 0;
+        __asm
+        {
+                mov esi, Src
+                mov edi, Dst
+                mov ecx, Count
+                movq mm5, Blue
+                movq mm6, RedGreen
+                movq mm7, Alpha
+        convert565:
+                movq mm0, [esi]
+                movq mm1, mm0
+                psrlw mm0, 1
+                pand mm1, mm5
+                pand mm0, mm6
+                por mm1, mm7
+                por mm0, mm1
+                movq [edi], mm0
+                add esi, 8
+                add edi, 8
+                sub ecx, 4
+                jnz convert565
+                emms
+        }
+}
+
+static void CifMMXBGRA( const BYTE* Src, WORD* Dst, INT Count, INT Seven,
+                        INT Is565, INT Masked )
+{
+        // After separating BG and RA, each channel occupies half a word.
+        // RGBA7 expansion's replicated low bits are discarded by display packing.
+        // Keep the extra high bit too, matching scalar packing for bytes > 127.
+        const QWORD BShift = Seven ? 2 : 3;
+        const QWORD GShift = (Is565 ? 5 : 6) - Seven;
+        const QWORD RShift = (Is565 ? 8 : 7) + Seven;
+        const QWORD Blue = Seven ? 0x003f003f003f003fui64 : 0x001f001f001f001fui64;
+        const QWORD Green = (Seven && Is565) ? 0x0fe00fe00fe00fe0ui64 :
+                            (Seven || Is565) ? 0x07e007e007e007e0ui64 : 0x03e003e003e003e0ui64;
+        const QWORD Red = Is565 ? 0xf800f800f800f800ui64 :
+                          Seven ? 0xfc00fc00fc00fc00ui64 : 0x7c007c007c007c00ui64;
+        const QWORD Alpha = Masked ? 0x8000800080008000ui64 : 0;
+        __asm
+        {
+                mov esi, Src
+                mov edi, Dst
+                mov ecx, Count
+                movq mm4, Blue
+                movq mm5, Green
+                movq mm6, Red
+                movq mm7, Alpha
+        convertBGRA:
+                movq mm0, [esi]
+                movq mm1, [esi+8]
+                // Sign-extend each word before PACKSSDW so no bits saturate.
+                movq mm2, mm0
+                movq mm3, mm1
+                pslld mm0, 16
+                pslld mm1, 16
+                psrad mm2, 16
+                psrad mm3, 16
+                psrad mm0, 16
+                psrad mm1, 16
+                packssdw mm2, mm3
+                packssdw mm0, mm1
+                movq mm1, mm0
+                movq mm3, mm2
+                psrlw mm0, BShift
+                psrlw mm1, GShift
+                psllw mm2, RShift
+                psrlw mm3, 8
+                pand mm0, mm4
+                pand mm1, mm5
+                pand mm2, mm6
+                por mm0, mm1
+                pxor mm1, mm1
+                pcmpeqw mm3, mm1
+                pandn mm3, mm7
+                por mm0, mm2
+                por mm0, mm3
+                movq [edi], mm0
+                add esi, 16
+                add edi, 8
+                sub ecx, 4
+                jnz convertBGRA
+                emms
+        }
+}
+#endif
+
 // One engine mip -> tightly packed display-format texels written directly
 // into the arena at Dst.  Pal16 carries the P8 conversion (already packed).
 // bAlphaMask (2.2.5): this texture is drawn masked and the target has an
@@ -758,19 +856,39 @@ static void CifConvertMipDisplay( FMipmapBase* Mip, const WORD* Pal16, INT Fmt,
 {
         INT N = Mip->USize * Mip->VSize;
         const BYTE* Data = (const BYTE*) Mip->DataPtr;
-        INT i;
+        INT i = 0;
+#if defined(_MSC_VER) && defined(_M_IX86)
+        // Unreal detects MMX at startup. Leave tiny mips and the final
+        // 0-3 texels to the scalar path. P8 and plain copies stay unchanged.
+        if( N >= 16 && GIsMMX )
+        {
+                const INT Masked = bAlphaMask && OutFmt == C3D_ETF_RGB1555;
+                if( Fmt == TEXF_RGBA7 || Fmt == TEXF_RGBA8 )
+                {
+                        i = N & ~3;
+                        CifMMXBGRA( Data, Dst, i, Fmt == TEXF_RGBA7,
+                                    OutFmt == C3D_ETF_RGB565, Masked );
+                }
+                else if( Fmt == TEXF_RGB16 && OutFmt == C3D_ETF_RGB1555 )
+                {
+                        i = N & ~3;
+                        CifMMX565To1555( Data, Dst, i, Masked );
+                }
+                if( i == N ) return;
+        }
+#endif
         if( Fmt == TEXF_P8 )
         {
                 // Direct palette lookup; the palette carries the conversion
                 // (and, for masked 1555 textures, the alpha bits).
-                for( i=0; i<N; i++ )
+                for( ; i<N; i++ )
                         Dst[i] = Pal16[ Data[i] ];
         }
         else if( Fmt == TEXF_RGBA7 )
         {
                 // BGRA7777 source (Epic OpenGLDrv parity: B/G/R channel swap);
                 // 7-bit channels expand to 8 bits before the display packing.
-                for( i=0; i<N; i++ )
+                for( ; i<N; i++ )
                 {
                         const BYTE* P = Data + i*4;
                         INT R = (P[2]<<1) | (P[2]>>6);
@@ -786,7 +904,7 @@ static void CifConvertMipDisplay( FMipmapBase* Mip, const WORD* Pal16, INT Fmt,
         {
                 // BGRA8888 source -> display format.  2.2.5: source alpha 0
                 // marks a transparent texel through the 1555 alpha bit.
-                for( i=0; i<N; i++ )
+                for( ; i<N; i++ )
                 {
                         const BYTE* P = Data + i*4;
                         WORD T = CifPackDisplay( P[2], P[1], P[0], OutFmt );
@@ -795,22 +913,19 @@ static void CifConvertMipDisplay( FMipmapBase* Mip, const WORD* Pal16, INT Fmt,
                         Dst[i] = T;
                 }
         }
-        else // TEXF_RGB16: engine RGB16 is R5G6B5 - unpack and repack into the
-             // display format (a verbatim copy would be WRONG on a 555 target).
+        else if( OutFmt == C3D_ETF_RGB565 )
         {
-                for( i=0; i<N; i++ )
+                // TEXF_RGB16 already has the destination layout.
+                appMemcpy( Dst, Data, N*sizeof(WORD) );
+        }
+        else
+        {
+                // Drop the low green bit of 565. Masked RGB16 is fully opaque.
+                const WORD Alpha = (bAlphaMask && OutFmt == C3D_ETF_RGB1555) ? 0x8000 : 0;
+                for( ; i<N; i++ )
                 {
                         WORD P = ((const WORD*) Data)[i];
-                        INT R5 = (P >> 11) & 31;
-                        INT G6 = (P >> 5)  & 63;
-                        INT B5 = P & 31;
-                        INT R = (R5 << 3) | (R5 >> 2);
-                        INT G = (G6 << 2) | (G6 >> 4);
-                        INT B = (B5 << 3) | (B5 >> 2);
-                        WORD T = CifPackDisplay( R, G, B, OutFmt );
-                        if( bAlphaMask && OutFmt == C3D_ETF_RGB1555 )
-                                T |= 0x8000;   // no alpha info: all texels visible
-                        Dst[i] = T;
+                        Dst[i] = (WORD)( Alpha | ((P & 0xffc0) >> 1) | (P & 31) );
                 }
         }
 }
@@ -1288,27 +1403,57 @@ static void UVQ_SafeCopyKey( TCHAR* Dst, INT DstSize, const TCHAR* Src )
         Dst[i] = 0;
 }
 
-// Negative cache: keys whose .VQT file is known missing.  A linear scan
-// over short strings per miss - negligible next to a filesystem probe.
-C3D_BOOL FCifTextureCache::IsVQMiss( const TCHAR* Key )
+// The ring owns the keys. Buckets only narrow the case-insensitive search.
+INT FCifTextureCache::VQMissBucket( const TCHAR* Key ) const
 {
-        INT i;
-        for( i = 0; i < VQMissNum; i++ )
-                if( appStricmp( VQMiss[i], Key ) == 0 )
+        DWORD Hash = 0;
+        while( *Key )
+        {
+                DWORD C = (WORD)*Key++;
+                if( C >= 'a' && C <= 'z' ) C -= 'a'-'A';
+                if( C >= 128 ) C = 128; // Leave extended case folding to appStricmp.
+                Hash = Hash * 33 + C;
+        }
+        return (Hash ^ (Hash >> 16)) & (MAX_VQ_MISS-1);
+}
+
+C3D_BOOL FCifTextureCache::FindVQMiss( const TCHAR* Key, INT Bucket ) const
+{
+        for( INT Slot=VQMissHead[Bucket]; Slot; Slot=VQMissLink[Slot-1] )
+                if( appStricmp(VQMiss[Slot-1], Key) == 0 )
                         return 1;
         return 0;
 }
 
+C3D_BOOL FCifTextureCache::IsVQMiss( const TCHAR* Key )
+{
+        return VQMissNum && FindVQMiss(Key, VQMissBucket(Key));
+}
+
 void FCifTextureCache::RememberVQMiss( const TCHAR* Key )
 {
-        INT i;
-        for( i = 0; i < VQMissNum; i++ )
-                if( appStricmp( VQMiss[i], Key ) == 0 )
-                        return;
-        UVQ_SafeCopyKey( VQMiss[VQMissNext], 260, Key );
-        VQMissNext = (VQMissNext+1) % MAX_VQ_MISS;
-        if( VQMissNum < MAX_VQ_MISS )
+        // Never index a prefix under the hash of a longer key.
+        if( appStrlen(Key) >= 260 ) return;
+        INT Bucket = VQMissBucket(Key);
+        if( FindVQMiss(Key, Bucket) )
+                return;
+
+        INT Index = VQMissNext;
+        if( VQMissNum == MAX_VQ_MISS )
+        {
+                // Unlink the oldest entry before reusing its slot, even if
+                // the new key happens to land in the same bucket.
+                WORD* Link = &VQMissHead[VQMissBucket(VQMiss[Index])];
+                while( *Link && *Link != Index+1 )
+                        Link = &VQMissLink[*Link-1];
+                if( *Link ) *Link = VQMissLink[Index];
+        }
+        else
                 VQMissNum++;
+        UVQ_SafeCopyKey( VQMiss[Index], 260, Key );
+        VQMissLink[Index] = VQMissHead[Bucket];
+        VQMissHead[Bucket] = (WORD)(Index+1);
+        VQMissNext = (Index+1) % MAX_VQ_MISS;
 }
 
 // 2.3.6: tile every level of a staged VQ texture that will be REGISTERED

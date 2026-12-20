@@ -17,6 +17,7 @@ static void debugf(int,const char*,...) {}
 #define Max max
 #define Min min
 #define Clamp(x,l,h) min(max(x,l),h)
+static int GIsMMX;
 typedef float FLOAT;
 typedef unsigned __int64 QWORD;
 enum { TEXF_P8, TEXF_RGBA7, TEXF_RGB16, TEXF_RGBA8 };
