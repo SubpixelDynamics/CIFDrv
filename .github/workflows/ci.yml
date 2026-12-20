@@ -24,7 +24,8 @@ jobs:
   renderer:
     needs: host
     if: >-
-      github.event_name != 'pull_request' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' && vars.ENABLE_VC6_BUILDS == 'true')) &&
       github.ref == 'refs/heads/main' &&
       !github.event.repository.fork
     environment: build-dependencies

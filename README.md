@@ -73,8 +73,11 @@ Outputs are in `Release226` and `ReleaseUT`.
 
 ## GitHub Actions
 
-Pull requests run only the VS2022 tests. On the original repository, pushes
-to main and manual runs on main also build the renderer after the tests pass.
+Pull requests and pushes to main run VS2022 host tests without private
+dependencies. On the original repository, manually running CI on main also
+requests the VC6 build. Set the Actions repository variable
+`ENABLE_VC6_BUILDS` to `true` to enable that job on pushes to main once
+the private repositories and environment secret below are configured.
 [The workflow](.github/workflows/ci.yml) pins both private dependencies by
 commit. It uploads only the DLL and INT for each game.
 
