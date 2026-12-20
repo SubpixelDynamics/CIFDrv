@@ -1,0 +1,13 @@
+/dll
+/machine:I386
+/out:Release226\CIFDrv.dll
+CIFDrv.obj
+CifDDraw.obj
+CifRender.obj
+CifTextureCache.obj
+"SDK\Unreal226\Core\Lib\Core.lib"
+"SDK\Unreal226\Engine\Lib\Engine.lib"
+msvcrt.lib
+kernel32.lib
+user32.lib
+gdi32.lib

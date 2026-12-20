@@ -1,0 +1,34 @@
+CIFDrv 2.3.21 UT precache v1 | UT432 | Win98 | Rage Pro 4 MB
+Experimental build. CTF-Coret has not yet been verified in game.
+
+Close UT and back up System/CIFDrv.dll and CIFDrv.int. Copy both new files
+into UT's System directory. Keep the existing VQT files and ATI3DCIF.DLL.
+Use this build only for Unreal Tournament. Restore both backups to roll back.
+
+Start with the menu configuration reported to work at 400x300.
+Keep resolution and texture files unchanged between runs.
+
+[CIFDrv.CIFRenderDevice]
+MaxTextureCacheMB=3
+UsePrecache=1
+LogSpam=0
+
+Load CTF-Coret. Check the log for "CIFDrv UT precache v1" and the cumulative
+"CIFDrv UT precache totals" lines. Save the log before restarting UT.
+Repeat with UsePrecache=0 to bypass the renderer's precache callback.
+UT can still display PRECACHING while performing its own work.
+If it crashes, repeat with UsePrecache=1 and LogSpam=1 for per-request
+details. Save the crash history and last log lines. Verbose logging costs
+time and should stay off for performance comparisons.
+
+Precache uploads only matching preconverted VQ data when space is available.
+Missing or unsuitable VQ data falls back at draw time. First use may hitch
+or draw late. Precache never queues retries or evicts existing textures.
+A failed upload pauses further speculative uploads until the next frame.
+Unused speculative entries are first in line for eviction by actual draws.
+
+resident counts existing IDs. skipped includes in-frame, dynamic, paused
+and pending draw cases. noVQ includes unsuitable or missing VQT files.
+full counts capacity refusals. failed counts attempted registration failures.
+releaseErrors counts driver release failures. During eviction, affected
+entries stay charged and hidden until cache reset or teardown.

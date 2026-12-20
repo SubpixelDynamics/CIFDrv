@@ -1,0 +1,50 @@
+[Language]
+Language=English
+
+[CIFDrv.CIFRenderDevice]
+ClassCaption=ATI 3D CIF (Rage Pro)
+Description=Unreal renderer using ATI's proprietary 3D C Interface (ati3dcif.dll, user-installed CIF runtime) on Rage/Rage II/Rage Pro hardware. Textures live in a local-VRAM arena in the DISPLAY pixel format with complete mip chains, alpha blending, chroma-key masking; hardware-decompressed VQ textures (UVQConv .VQT files) are registered single-level (the SDK Rproex4 recipe) automatically when present. 16bpp fullscreen exclusive.
+
+[CIFDrv.CIFRenderDevice.NoVQ]
+Caption=Disable VQ textures
+Description=1 = never use .VQT textures; every texture draws through the machine-proven RGB1555 path. The decisive test when the world renders black: if the world appears with NoVQ=1, the VQ path is the problem. 0 (default) = VQ textures are used when present.
+
+[CIFDrv.CIFRenderDevice.VQMips]
+Caption=VQ mip chains (experiment)
+Description=1 = register VQ textures with their full mip chain (the 2.3.3 experiment). 0 (default) = single-level VQ exactly like every VQ texture and sample ATI ever shipped (Rproex4 Mandrill.vqt: bfMipMask=1, bMipMap=FALSE, MIN2BY2_MAG2BY2 filter).
+
+[CIFDrv.CIFRenderDevice.UseBilinear]
+Caption=Use bilinear filtering
+Description=1 = bilinear magnification (GL-quality, about 2x fill cost). 0 (default) = point sampling, fastest.
+
+[CIFDrv.CIFRenderDevice.UseMipmaps]
+Caption=Use mipmaps
+Description=Upload engine mip chains and let the hardware mip-filter. Reduces distant-surface shimmer; costs texture memory.
+
+[CIFDrv.CIFRenderDevice.UsePrecache]
+Caption=Use precaching
+Description=Register all level textures up front (on Flush/PrecacheOnFlip) so the driver can park them in VRAM/AGP before the first frame.
+
+[CIFDrv.CIFRenderDevice.UseVSync]
+Caption=Use vsync
+Description=Flip waits for vblank. Off = faster frame rate, may tear.
+
+[CIFDrv.CIFRenderDevice.UseDither]
+Caption=Use dithering
+Description=CIF dithering state (C3D_ERS_DITHER_EN). Softens 16bpp color banding.
+
+[CIFDrv.CIFRenderDevice.UseLightmaps]
+Caption=Use lightmaps
+Description=Sample the engine's lightmaps per-vertex on the CPU (Gouraud lighting). Off = full-brightness world geometry.
+
+[CIFDrv.CIFRenderDevice.FlipZ]
+Caption=Flip depth range
+Description=Debug knob: invert the z-buffer range if occlusion looks reversed on your ati3dcif.dll build.
+
+[CIFDrv.CIFRenderDevice.FlipY]
+Caption=Flip vertical
+Description=Debug knob: flip screen Y if the image renders upside down.
+
+[CIFDrv.CIFRenderDevice.MaxTextureCacheMB]
+Caption=Texture cache (MB)
+Description=Local-VRAM texture arena size in MB (default 2; sized for a 4 MB board behind the flip chain + z buffer). 0 = grow until DirectDraw refuses.

@@ -1,0 +1,13 @@
+/dll
+/machine:I386
+/out:ReleaseUT\CIFDrv.dll
+CIFDrv.obj
+CifDDraw.obj
+CifRender.obj
+CifTextureCache.obj
+"SDK\UT432\Core\Lib\Core.lib"
+"SDK\UT432\Engine\Lib\Engine.lib"
+msvcrt.lib
+kernel32.lib
+user32.lib
+gdi32.lib

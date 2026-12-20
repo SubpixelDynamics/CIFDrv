@@ -1,0 +1,181 @@
+#define private public
+#include "../Src/CifTextureCache.cpp"
+#undef private
+static bool failPal,failReg,failUnreg,failDestroy;
+static int pals,regs;
+static C3D_EC WINAPI palette(C3D_ECI_TMAP_TYPE,void* p,C3D_PHTXPAL h){
+    if(failPal) return (C3D_EC)1;
+    pals++;*h=p;return C3D_EC_OK;
+}
+static C3D_EC WINAPI reg(C3D_PTMAP t,C3D_PHTX h){
+    if(failReg) return (C3D_EC)1;
+    regs++;*h=t->apvLevels[0];return C3D_EC_OK;
+}
+static C3D_EC WINAPI unreg(C3D_HTX){if(failUnreg)return (C3D_EC)1;regs--;return C3D_EC_OK;}
+static C3D_EC WINAPI destroy(C3D_HTXPAL){if(failDestroy)return (C3D_EC)1;pals--;return C3D_EC_OK;}
+PFN_ATI3DCIF_TextureReg FCifApi::TextureReg=reg;
+PFN_ATI3DCIF_TextureUnreg FCifApi::TextureUnreg=unreg;
+PFN_ATI3DCIF_TexturePaletteCreate FCifApi::TexturePaletteCreate=palette;
+PFN_ATI3DCIF_TexturePaletteDestroy FCifApi::TexturePaletteDestroy=destroy;
+void FCifApi::LogError(const char*){}
+int main(){
+    FCifDDraw dd;
+    FCifTextureCache c;
+    assert(c.Init(1,0,0,0,0,&dd,C3D_EPF_RGB565,NULL,NULL));
+    c.SetVQPlace(1);
+    DWORD off=c.Alloc(128);
+    assert(off==0);
+    FCifStaged v;
+    v.bVQ=1;v.CacheID=1;v.NumLevels=1;
+    v.MaxMapXSizeLg2=v.MaxMapYSizeLg2=8;
+    v.BlockBytes=v.LevelBytes[0]=16384;
+    v.Texels=(WORD*)calloc(1,16384);v.Codebook=(BYTE*)calloc(1,2048);
+    failPal=true;assert(!c.RegisterStaged(&v));
+    assert(alive==1 && c.NumRanges==1 && c.Ranges[0].Offset==128);
+    failPal=false;failReg=true;assert(!c.RegisterStaged(&v));
+    assert(alive==1 && !pals && c.Ranges[0].Offset==128);
+    c.SetVQPlace(0);assert(!c.RegisterStaged(&v));
+    assert(c.NumRanges==1 && c.Ranges[0].Offset==128);
+    c.Release(off,128);
+    c.SetVQPlace(1);failReg=false;
+    for(int i=1;i<=64;i++){v.CacheID=i;
+        if(!v.Codebook) v.Codebook=(BYTE*)calloc(1,2048);
+        BYTE* original=v.Codebook;
+        assert(c.RegisterStaged(&v) && !v.Codebook && c.Find(i)->Codebook==original);}
+    v.Codebook=(BYTE*)calloc(1,2048);v.CacheID=65;assert(!c.RegisterStaged(&v));
+    c.SetFrame(1);assert(c.RegisterStaged(&v));
+    assert(c.GetTotalBytes()==1048576 && alive==65 && pals==64);
+    c.Exit();assert(!alive && !regs && !pals);
+    assert(c.Init(1,0,1,0,0,&dd,C3D_EPF_RGB565,NULL,NULL));
+    WORD pixels[64]={0};FMipmapBase m={8,8,pixels};
+    FTextureInfo f={0}; f.Format=TEXF_RGB16; f.Mips[0]=&m; f.NumMips=1;f.CacheID=99;
+    FCifStaged* big=new FCifStaged;
+    big->BlockBytes=2097152;big->CacheID=98;c.QueueStaged(big);
+    c.SetInFrame(1);assert(!c.GetTexture(&f,0));c.ProcessStaged();assert(!regs);
+    c.SetInFrame(0);c.ProcessStaged();assert(regs==1 && big->Attempts==1);
+    c.SetInFrame(1);f.bRealtime=f.bRealtimeChanged=1;
+    assert(c.GetTexture(&f,0) && !f.bRealtimeChanged && regs==1);
+    c.SetInFrame(0);c.ProcessStaged();assert(regs==1 && c.GetStagedCount()==1);
+    c.Exit();assert(!alive && !regs && !pals);
+
+
+    assert(c.Init(1,0,1,0,0,&dd,C3D_EPF_RGB1555,NULL,NULL));
+    FColor pal[256]; pal[1]=FColor(255,0,0,255);
+    f.Palette=pal; f.Format=TEXF_P8; f.bRealtime=f.bRealtimeChanged=0;
+    ((BYTE*)pixels)[1]=1;
+    FCifTexture* plain=c.GetTexture(&f,0);
+    assert(plain && plain==c.GetTexture(&f,1));
+    WORD* stored=(WORD*)plain->hTX;
+    assert(stored[0]==0 && stored[1]==0xfc00);
+    failLock=1;c.OnSurfacesRestored();
+    assert(!c.HeapReady() && !regs && !alive);
+    failLock=0;c.OnSurfacesRestored();
+    assert(c.HeapReady() && c.GetTexture(&f,1) && regs==1);
+    c.Exit();assert(!alive && !regs);
+    DWORD offsets[11],sizes[11],bytes;
+    BYTE book[2048],*data;
+    INT count,w,h,reason;
+    for(int chain=0;chain<=1;chain++){
+        assert(CifLoadVQT("tests/Synthetic.Patch.VQT",book,&count,&w,&h,
+                offsets,sizes,&data,&bytes,&reason,chain));
+        assert(w==64 && h==64 && sizes[0]==1024 && count==(chain?4:1));
+        assert(bytes==(chain?1376:1024));
+        if(chain){
+            FCifStaged mips;
+            c.VQMips=1;
+            mips.bVQ=1;mips.MaxMapXSizeLg2=mips.MaxMapYSizeLg2=6;
+            mips.NumLevels=count;mips.Texels=(WORD*)data;
+            memcpy(mips.LevelOffset,offsets,sizeof(offsets));
+            memcpy(mips.LevelBytes,sizes,sizeof(sizes));
+            BYTE original[1376];memcpy(original,data,bytes);
+            assert(!c.TileStagedVQ(&mips) && !memcmp(data,original,bytes));
+        }else free(data);
+    }
+    const char* file="tests/Synthetic.Patch.VQT";
+    C3D_BOOL mask=1;
+    assert(CifLoadVQT(file,book,&count,&w,&h,offsets,sizes,&data,&bytes,&reason,0,32,32,&mask));
+    assert(!mask && count==1 && w==32 && h==32 && bytes==256);
+    FILE* src=fopen(file,"rb"); assert(src);
+    BYTE expected[256];fseek(src,2068+1024,SEEK_SET);
+    assert(fread(expected,1,256,src)==256 && !memcmp(data,expected,256));fclose(src);free(data);
+    assert(!CifLoadVQT(file,book,&count,&w,&h,offsets,sizes,&data,&bytes,&reason,0,32,16,&mask) && reason==9);
+    assert(c.Init(1,0,0,0,0,&dd,C3D_EPF_RGB1555,NULL,NULL));
+    for(int k=0;k<520;k++){
+        char key[32];sprintf(key,"Key%d",k);c.RememberVQMiss(key);
+    }
+    assert(c.IsVQMiss("Key519") && c.IsVQMiss("Key8") && !c.IsVQMiss("Key7"));
+    c.SetVQPlace(0);assert(CopyFileA(file,"Synthetic.VQT",TRUE));
+    UTexture texture;
+    f.Texture=&texture; f.CacheID=3000; f.bParametric=1;
+    assert(!c.GetTexture(&f,0)->bVQ);
+    f.bParametric=0; f.CacheID=3001;
+    FCifTexture* live=c.GetTexture(&f,0);
+    assert(live && live->bVQ && c.GetVQRegOK()==1 && !live->bUseChroma && live->BlockBytes==32);
+    c.SetInFrame(1);
+    assert(!c.GetTexture(&f,1) && c.GetStagedCount()==1);
+    c.SetInFrame(0);c.ProcessStaged();
+    FCifTexture* opaque=live;
+    live=c.GetTexture(&f,1);
+    assert(live && !live->bVQ && !live->Codebook && pals==1 && c.GetVQRegOK()==1);
+    assert(live==c.GetTexture(&f,0) && opaque->Codebook && opaque->hTX);
+    assert(!opaque->HashNext);
+    c.DestroyTexture(opaque);
+    assert(!pals && live==c.GetTexture(&f,1));
+    f.CacheID=3003;
+    opaque=c.GetTexture(&f,0);
+    assert(opaque && opaque->bVQ && !c.GetTexture(&f,1));
+    c.ProcessStaged();
+    live=c.GetTexture(&f,1);
+    assert(live && !live->bVQ && pals==1);
+    c.DestroyTexture(live);
+    assert(!c.Find(f.CacheID));
+    c.DestroyTexture(opaque);
+    assert(!pals);
+    f.CacheID=3002;
+    c.SetInFrame(1);assert(!c.GetTexture(&f,0));c.SetInFrame(0);
+    failPal=true;
+    for(int retry=0;retry<8;retry++) c.ProcessStaged();
+    assert(c.IsVQMiss("Synthetic") && !c.GetStagedCount());
+    failPal=false;live=c.GetTexture(&f,0);assert(live && !live->bVQ);
+    c.Exit();assert(!alive && !regs && !pals);
+#if CIFDRV_ENGINE == 2
+    assert(c.Init(1,0,0,0,0,&dd,C3D_EPF_RGB1555,NULL,NULL));
+    c.SetFrame(0);c.SetVQPlace(0);
+    f.CacheID=4000;f.bRealtimeChanged=1;
+    c.Precache(&f,0);assert(f.bRealtimeChanged && !regs);
+    f.bRealtimeChanged=0;c.SetInFrame(1);c.Precache(&f,0);c.SetInFrame(0);
+    assert(!regs && !c.GetStagedCount());
+    c.Precache(&f,1);assert(!regs && c.Warm.Missing==1);
+    c.Precache(&f,0);c.Precache(&f,0);
+    assert(regs==1 && c.Warm.Uploaded==1 && c.Warm.Resident==1);
+    assert(c.Find(4000)->Speculative && c.GetTexture(&f,0) && !c.Find(4000)->Speculative);
+    f.CacheID++;c.Precache(&f,0);
+    assert(c.EvictOne() && c.Find(4000) && !c.Find(4001) && !c.EvictOne());
+    DWORD reserved=c.Alloc(1048576-32);
+    assert(reserved==32);
+    for(int request=0;request<256;request++){f.CacheID++;c.Precache(&f,0);}
+    assert(c.Warm.Full==256 && regs==1 && !c.GetStagedCount() && !c.GetRegisterFailures());
+    c.Release(reserved,1048576-32);
+    failReg=true;c.Precache(&f,0);failReg=false;
+    c.Precache(&f,0);assert(c.Warm.Failed==1 && !c.GetStagedCount() && regs==1);
+    c.ReportPrecache();c.Precache(&f,0);assert(regs==2);
+    failUnreg=true;assert(!c.EvictOne());failUnreg=false;
+    assert(!c.Find(f.CacheID) && c.GetTotalBytes()==64 && regs==2 && pals==2);
+    f.CacheID++;c.Precache(&f,0);
+    failDestroy=true;assert(!c.EvictOne());failDestroy=false;
+    assert(c.Warm.ReleaseErrors==2 && c.GetTotalBytes()==96 && regs==2 && pals==3);
+    c.Exit();assert(!alive && !regs && !pals);
+    assert(c.Init(1,0,0,0,0,&dd,C3D_EPF_RGB1555,NULL,NULL));
+    failDestroy=failReg=true;c.Precache(&f,0);
+    assert(!regs && pals==1 && c.NumTextures==1 && c.Textures[0]->Retired);
+    assert(!c.Find(f.CacheID) && !c.GetStagedCount() && c.Textures[0]->Codebook);
+    assert(!c.GetTexture(&f,0) && !c.GetStagedCount() && pals==2);
+    c.SetInFrame(1);assert(!c.GetTexture(&f,0) && c.GetStagedCount()==1);
+    c.SetInFrame(0);c.ProcessStaged();assert(!c.GetStagedCount() && pals==3);
+    failDestroy=failReg=false;assert(c.GetTexture(&f,0));
+    c.Exit();assert(!alive && !regs && !pals);
+    puts("UT precache checks passed");
+#endif
+    assert(DeleteFileA("Synthetic.VQT"));
+    puts("Cache checks passed"); return 0;
+}

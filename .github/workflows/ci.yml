@@ -1,0 +1,73 @@
+name: CIFDrv CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Run VS2022 x86 host tests
+        shell: cmd
+        run: call ci\test.cmd
+
+  renderer:
+    needs: host
+    if: >-
+      github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/main' &&
+      !github.event.repository.fork
+    environment: build-dependencies
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: renderer
+          persist-credentials: false
+      - name: Check out VC6-SP6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: ${{ github.repository_owner }}/VC6-SP6
+          ref: d5d2ba92c4b57f5b5737af066cc3887eaa8d9501
+          path: vc6
+          token: ${{ secrets.BUILD_DEPS_TOKEN }}
+          persist-credentials: false
+      - name: Check out UE1-SDK
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: ${{ github.repository_owner }}/UE1-SDK
+          ref: 613be1c882395ee80ecd03f3eaf7b85b0cde6201
+          path: renderer/SDK
+          token: ${{ secrets.BUILD_DEPS_TOKEN }}
+          persist-credentials: false
+      - name: Verify dependencies, build both DLLs and run VC6 tests
+        working-directory: renderer
+        shell: cmd
+        env:
+          CIFVSDIR: ${{ github.workspace }}\vc6
+        run: call ci\build.cmd
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: CIFDrv-Unreal226
+          if-no-files-found: error
+          path: |
+            renderer/Release226/CIFDrv.dll
+            renderer/Release226/CIFDrv.int
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: CIFDrv-UT432
+          if-no-files-found: error
+          path: |
+            renderer/ReleaseUT/CIFDrv.dll
+            renderer/ReleaseUT/CIFDrv.int
