@@ -1,5 +1,5 @@
 CIFDrv 2.3.21 UT precache v1 | UT432 | Win98 | Rage Pro 4 MB
-Experimental build. CTF-Coret has not yet been verified in game.
+Experimental UT precaching. UT 436 reached the CTF-Coret pre-match screen in 86Box.
 
 Close UT and back up System/CIFDrv.dll and CIFDrv.int. Copy both new files
 into UT's System directory. Keep the existing VQT files and ATI3DCIF.DLL.
