@@ -10,6 +10,11 @@ They do not establish compatibility with a particular driver or card.
 
 ## Install
 
+Download the ZIP for your engine from [GitHub Releases](https://github.com/SubpixelDynamics/CIFDrv/releases).
+Each successful VC6 build on a main push gets a separate release tagged with
+the workflow run number and short commit ID. Verify the downloads against
+`SHA256SUMS.txt`. Pull requests and manual runs do not publish releases.
+
 1. Close the game. Back up the configuration and any existing CIFDrv files.
 2. Choose **CIFDrv-Unreal226** for Unreal Gold or **CIFDrv-UT432** for UT.
    Extract both `CIFDrv.dll` and `CIFDrv.int` into the game's `System` directory.
@@ -77,15 +82,17 @@ Pull requests and pushes to main run VS2022 host tests without private
 dependencies. On the original repository, manually running CI on main also
 requests the VC6 build. Set the Actions repository variable
 `ENABLE_VC6_BUILDS` to `true` to enable that job on pushes to main once
-the private repositories and environment secret below are configured.
+the private repositories and environment secrets below are configured.
 [The workflow](.github/workflows/ci.yml) pins both private dependencies by
 commit. It uploads only the DLL and INT for each game.
 
 Maintainers should protect main with review, including changes to scripts and
 workflows. Put both private repos under the same owner as CIFDrv. Create a
 `build-dependencies` environment restricted to main and configure
-`BUILD_DEPS_TOKEN` there with read-only Contents access to VC6-SP6 and UE1-SDK
-only. Limit approvals to trusted maintainers. Never run unreviewed code with
+two environment secrets, `VC6_DEPLOY_KEY` and `UE1_SDK_DEPLOY_KEY`. Each
+contains the private half of a distinct read-only SSH deploy key. Register
+the corresponding public keys on VC6-SP6 and UE1-SDK respectively.
+Limit approvals to trusted maintainers. Never run unreviewed code with
 these checkouts. Public workflow logs and artifacts must stay free of SDK files.
 
 See [renderer constraints](RENDERING.md) for frame and texture lifetimes.

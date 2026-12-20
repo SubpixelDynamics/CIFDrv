@@ -42,7 +42,7 @@ jobs:
           repository: ${{ github.repository_owner }}/VC6-SP6
           ref: d5d2ba92c4b57f5b5737af066cc3887eaa8d9501
           path: vc6
-          token: ${{ secrets.BUILD_DEPS_TOKEN }}
+          ssh-key: ${{ secrets.VC6_DEPLOY_KEY }}
           persist-credentials: false
       - name: Check out UE1-SDK
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -50,7 +50,7 @@ jobs:
           repository: ${{ github.repository_owner }}/UE1-SDK
           ref: 613be1c882395ee80ecd03f3eaf7b85b0cde6201
           path: renderer/SDK
-          token: ${{ secrets.BUILD_DEPS_TOKEN }}
+          ssh-key: ${{ secrets.UE1_SDK_DEPLOY_KEY }}
           persist-credentials: false
       - name: Verify dependencies, build both DLLs and run VC6 tests
         working-directory: renderer
@@ -72,3 +72,33 @@ jobs:
           path: |
             renderer/ReleaseUT/CIFDrv.dll
             renderer/ReleaseUT/CIFDrv.int
+
+  release:
+    needs: renderer
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Publish tested binaries for this push
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="main-${GITHUB_RUN_NUMBER}-${GITHUB_SHA:0:8}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists."
+            exit 0
+          fi
+          gh run download "$GITHUB_RUN_ID" --name CIFDrv-Unreal226 --dir CIFDrv-Unreal226
+          (cd CIFDrv-Unreal226 && zip -q -X "../CIFDrv-Unreal226-$tag.zip" CIFDrv.dll CIFDrv.int)
+          gh run download "$GITHUB_RUN_ID" --name CIFDrv-UT432 --dir CIFDrv-UT432
+          (cd CIFDrv-UT432 && zip -q -X "../CIFDrv-UT432-$tag.zip" CIFDrv.dll CIFDrv.int)
+          sha256sum *.zip > SHA256SUMS.txt
+          gh release create "$tag" *.zip SHA256SUMS.txt \
+            --target "$GITHUB_SHA" --title "CIFDrv main build $GITHUB_RUN_NUMBER" \
+            --notes "Choose the ZIP for your engine and copy the DLL and INT into System. UT432 precaching is experimental. Built from $GITHUB_SHA."
