@@ -853,6 +853,9 @@ UBOOL UCIFRenderDevice::Init( UViewport* InViewport, INT NewX, INT NewY, INT New
 {
         guard(UCIFRenderDevice::Init);
         Viewport = InViewport;
+#if defined(CIFDRV_ENGINE_225)
+        debugf( NAME_Init, TEXT("CIFDrv: experimental Unreal 225f renderer") );
+#endif
 
         // Build banner: the log line proving WHICH build is on the machine.
         // (Stale-build incident: a previous zip still refused 32-bit requests
@@ -883,7 +886,9 @@ UBOOL UCIFRenderDevice::Init( UViewport* InViewport, INT NewX, INT NewY, INT New
         SupportsTC           = 0;
         PrecacheOnFlip       = 0;
         SupportsLazyTextures = 0;
+#if !defined(CIFDRV_ENGINE_225)
         PrefersDeferredLoad  = UsePrecache;
+#endif
 #if defined(CIFDRV_ENGINE_UT)
         DetailTextures       = 0;   // UT-only member: the vertex-lit path cannot
                                     // afford a second textured pass on a Rage Pro.
@@ -2335,6 +2340,8 @@ void UCIFRenderDevice::PopHit( INT Count, UBOOL bForce )
 /*---------------------------------------------------------------------------------------
         Stats / precache / pixels.
 ---------------------------------------------------------------------------------------*/
+// 225f inherits the old level-wide Precache callback from URenderDevice.
+#if !defined(CIFDRV_ENGINE_225)
 void UCIFRenderDevice::PrecacheTexture( FTextureInfo& Info, DWORD PolyFlags )
 {
         guard(UCIFRenderDevice::PrecacheTexture);
@@ -2346,6 +2353,7 @@ void UCIFRenderDevice::PrecacheTexture( FTextureInfo& Info, DWORD PolyFlags )
 #endif
         unguard;
 }
+#endif
 
 void UCIFRenderDevice::GetStats( TCHAR* Result )
 {

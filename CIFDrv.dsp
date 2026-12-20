@@ -19,6 +19,8 @@ CFG=CIFDrv - Unreal 226 Release
 !MESSAGE 
 !MESSAGE "CIFDrv - Unreal 226 Release" (based on "Win32 (x86) Dynamic-Link Library")
 !MESSAGE "CIFDrv - Unreal 226 Debug" (based on "Win32 (x86) Dynamic-Link Library")
+!MESSAGE "CIFDrv - Unreal 225f Release" (based on "Win32 (x86) Dynamic-Link Library")
+!MESSAGE "CIFDrv - Unreal 225f Debug" (based on "Win32 (x86) Dynamic-Link Library")
 !MESSAGE "CIFDrv - UT Release" (based on "Win32 (x86) Dynamic-Link Library")
 !MESSAGE "CIFDrv - UT Debug" (based on "Win32 (x86) Dynamic-Link Library")
 !MESSAGE 
@@ -83,6 +85,58 @@ LINK32=link.exe
 # ADD BASE LINK32 kernel32.lib user32.lib gdi32.lib /nologo /dll /debug /machine:I386 /pdbtype:sept
 # ADD LINK32 kernel32.lib user32.lib gdi32.lib "SDK\Unreal226\Core\Lib\Core.lib" "SDK\Unreal226\Engine\Lib\Engine.lib" /nologo /dll /debug /machine:I386 /out:"Debug226\CIFDrv.dll" /pdbtype:sept
 
+!ELSEIF  "$(CFG)" == "CIFDrv - Unreal 225f Release"
+
+# PROP BASE Use_MFC 0
+# PROP BASE Use_Debug_Libraries 0
+# PROP BASE Output_Dir "Release225"
+# PROP BASE Intermediate_Dir "Release225"
+# PROP BASE Target_Dir ""
+# PROP Use_MFC 0
+# PROP Use_Debug_Libraries 0
+# PROP Output_Dir "Release225"
+# PROP Intermediate_Dir "Release225"
+# PROP Ignore_Export_Lib 0
+# PROP Target_Dir ""
+# ADD BASE CPP /nologo /Zp4 /MD /W3 /vd0 /GX /O2 /D "WIN32" /D "NDEBUG" /D "_WINDOWS" /D "_MBCS" /D "_USRDLL" /FD /c
+# ADD CPP /nologo /Zp4 /MD /W3 /vd0 /GX /O2 /Ob1 /I "SDK\Unreal225\Engine\Inc" /I "SDK\Unreal226\Core\Inc" /I "SDK\Unreal226\Engine\Inc" /I "SDK\DirectX" /I "Inc" /D "WIN32" /D "NDEBUG" /D "_WINDOWS" /D "UNICODE" /D "_UNICODE" /D "CIFDRV_ENGINE=225" /D ThisPackage=CIFDrv /FD /c
+# ADD BASE MTL /nologo /D "NDEBUG" /mktyplib203 /win32
+# ADD MTL /nologo /D "NDEBUG" /mktyplib203 /win32
+# ADD BASE RSC /l 0x409 /d "NDEBUG"
+# ADD RSC /l 0x409 /d "NDEBUG"
+BSC32=bscmake.exe
+# ADD BASE BSC32 /nologo
+# ADD BSC32 /nologo
+LINK32=link.exe
+# ADD BASE LINK32 kernel32.lib user32.lib gdi32.lib /nologo /dll /machine:I386
+# ADD LINK32 kernel32.lib user32.lib gdi32.lib "SDK\Unreal226\Core\Lib\Core.lib" "SDK\Unreal225\Engine\Lib\Engine.lib" /nologo /dll /machine:I386 /out:"Release225\CIFDrv.dll"
+
+!ELSEIF  "$(CFG)" == "CIFDrv - Unreal 225f Debug"
+
+# PROP BASE Use_MFC 0
+# PROP BASE Use_Debug_Libraries 1
+# PROP BASE Output_Dir "Debug225"
+# PROP BASE Intermediate_Dir "Debug225"
+# PROP BASE Target_Dir ""
+# PROP Use_MFC 0
+# PROP Use_Debug_Libraries 1
+# PROP Output_Dir "Debug225"
+# PROP Intermediate_Dir "Debug225"
+# PROP Ignore_Export_Lib 0
+# PROP Target_Dir ""
+# ADD BASE CPP /nologo /Zp4 /MTd /W3 /Gm /vd0 /GX /ZI /Od /D "WIN32" /D "_DEBUG" /D "_WINDOWS" /D "_MBCS" /D "_USRDLL" /FD /GZ /c
+# ADD CPP /nologo /Zp4 /MTd /W3 /Gm /vd0 /GX /ZI /Od /I "SDK\Unreal225\Engine\Inc" /I "SDK\Unreal226\Core\Inc" /I "SDK\Unreal226\Engine\Inc" /I "SDK\DirectX" /I "Inc" /D "WIN32" /D "_DEBUG" /D "_WINDOWS" /D "UNICODE" /D "_UNICODE" /D "CIFDRV_ENGINE=225" /D ThisPackage=CIFDrv /FD /GZ /c
+# ADD BASE MTL /nologo /D "_DEBUG" /mktyplib203 /win32
+# ADD MTL /nologo /D "_DEBUG" /mktyplib203 /win32
+# ADD BASE RSC /l 0x409 /d "_DEBUG"
+# ADD RSC /l 0x409 /d "_DEBUG"
+BSC32=bscmake.exe
+# ADD BASE BSC32 /nologo
+# ADD BSC32 /nologo
+LINK32=link.exe
+# ADD BASE LINK32 kernel32.lib user32.lib gdi32.lib /nologo /dll /debug /machine:I386 /pdbtype:sept
+# ADD LINK32 kernel32.lib user32.lib gdi32.lib "SDK\Unreal226\Core\Lib\Core.lib" "SDK\Unreal225\Engine\Lib\Engine.lib" /nologo /dll /debug /machine:I386 /out:"Debug225\CIFDrv.dll" /pdbtype:sept
+
 !ELSEIF  "$(CFG)" == "CIFDrv - UT Release"
 
 # PROP BASE Use_MFC 0
@@ -141,6 +195,8 @@ LINK32=link.exe
 
 # Name "CIFDrv - Unreal 226 Release"
 # Name "CIFDrv - Unreal 226 Debug"
+# Name "CIFDrv - Unreal 225f Release"
+# Name "CIFDrv - Unreal 225f Debug"
 # Name "CIFDrv - UT Release"
 # Name "CIFDrv - UT Debug"
 # Begin Group "Src"

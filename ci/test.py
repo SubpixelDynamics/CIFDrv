@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as directory:
         shutil.copytree(root / name, work / name)
 
     exceptions = "/GX" if sys.argv[1:] == ["vc6"] else "/EHsc"
-    for engine in (1, 2):
+    for engine in (225, 1, 2):
         subprocess.run(["cl", "/nologo", "/O2", "/MT", exceptions, "/Itests", "/IInc",
                         f"/DCIFDRV_ENGINE={engine}", "tests/cache.cpp", "/Fecache.exe"],
                        check=True, cwd=work)

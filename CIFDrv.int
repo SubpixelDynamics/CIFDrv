@@ -3,7 +3,7 @@ Language=English
 
 [CIFDrv.CIFRenderDevice]
 ClassCaption=ATI 3D CIF (Rage Pro)
-Description=ATI 3D CIF renderer for Unreal Gold 226 and UT432. Requires an installed ATI CIF driver. Use 16-bit fullscreen.
+Description=ATI 3D CIF renderer. Use the matching DLL for Unreal 225f, Unreal 226 or UT. Requires an installed ATI CIF driver. Use 16-bit fullscreen.
 
 [CIFDrv.CIFRenderDevice.NoVQ]
 Caption=Disable VQ textures

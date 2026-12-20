@@ -2,9 +2,14 @@
 
 ## Frame submission
 
-CIFDrv implements the engine's render device for two different ABIs. The
-Unreal 226 build uses Flush() and the UT432 build accepts AllowPrecache.
-Keep the response files, SDK paths and engine selection consistent.
+CIFDrv implements three render device interfaces. Unreal 225f and 226 use
+`Flush()`. UT432 accepts `Flush(AllowPrecache)`.
+
+The 225f device base occupies 160 bytes on x86. The 226 base occupies 168.
+The 225f engine reads `SpanBased` where the 226 build stores
+`HighDetailActors`. It also calls `SetSceneNode` in the slot occupied by
+`PrecacheTexture` in 226. Keep the 225f declaration and library paired.
+The 225f build inherits the older level-wide `Precache` callback.
 
 Clip projected geometry to the viewport before submission. The CIF interface
 expects screen-space vertices within its coordinate limits. Use the same

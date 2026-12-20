@@ -14,3 +14,5 @@
 *.cpp whitespace=cr-at-eol
 *.h whitespace=cr-at-eol
 *.int whitespace=cr-at-eol
+*.dsp whitespace=cr-at-eol
+*.rsp whitespace=cr-at-eol

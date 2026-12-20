@@ -1,7 +1,7 @@
 #ifndef _CIF_DRV_H_
 #define _CIF_DRV_H_
 
-// Both engine builds implement UCIFRenderDevice, with different class
+// The engine builds implement UCIFRenderDevice with different class
 // declarations and Flush signatures. Keep these macros in sync with the
 // response files and the default in the renderer host tests.
 #ifndef CIFDRV_ENGINE
@@ -10,14 +10,21 @@
 
 #if CIFDRV_ENGINE == 2
 #define CIFDRV_ENGINE_UT 1
+#elif CIFDRV_ENGINE == 225
+#define CIFDRV_ENGINE_225 1
 #elif CIFDRV_ENGINE != 1
-#error CIFDRV_ENGINE must be 1 (Unreal 226) or 2 (UT432)
+#error Expected 225 (Unreal 225f), 1 (Unreal 226) or 2 (UT432)
 #endif
 
 // --- Windows + Unreal Engine 1 SDK (available under SDK\, see README.md) ---
 #include <windows.h>
 #include "Engine.h"
 #include "UnRender.h"
+
+#if defined(CIFDRV_ENGINE_225)
+// A missing include directory can silently select the 226 device (168 bytes).
+typedef char Check225DeviceSize[sizeof(URenderDevice) == 160 ? 1 : -1];
+#endif
 
 // --- CIF driver parts ---
 #include "CifApi.h"
@@ -124,7 +131,9 @@ public:
         void  GetStats( TCHAR* Result );
         void  ReadPixels( FColor* Pixels );
         void  EndFlash();
+#if !defined(CIFDRV_ENGINE_225)
         void  PrecacheTexture( FTextureInfo& Info, DWORD PolyFlags );
+#endif
         void  ShutdownAfterError();
         // NOTE (2.2.5): URenderDevice::SetSceneNode is deliberately NOT
         // overridden.  The per-draw software screen clip in CifRender.cpp

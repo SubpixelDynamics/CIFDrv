@@ -10,7 +10,7 @@ python "%CIFVSDIR%\ci\verify.py" || exit /b 1
 python SDK\ci\verify.py || exit /b 1
 cmd /d /c BUILD.BAT || exit /b 1
 call ci\test.cmd vc6 || exit /b 1
-for %%D in (Release226 ReleaseUT) do (
+for %%D in (Release225 Release226 ReleaseUT) do (
     if not exist "%%D\CIFDrv.dll" exit /b 1
     if not exist "%%D\CIFDrv.int" exit /b 1
 )

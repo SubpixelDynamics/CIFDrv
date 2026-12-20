@@ -7,17 +7,19 @@ You need an ATI driver that provides `ATI3DCIF.DLL`.
 ## Download
 
 Choose the ZIP for your game from the [latest release](https://github.com/SubpixelDynamics/CIFDrv/releases/latest).
-Both ZIPs contain files with the same names. The DLLs are game-specific.
+All three ZIPs contain files with the same names. The DLLs are game-specific.
 The release includes `SHA256SUMS.txt` for checking the downloads.
 
 | Game | ZIP name starts with | Configuration file |
 | --- | --- | --- |
+| Original Unreal 225f (experimental) | `CIFDrv-Unreal225-` | `System\Unreal.ini` |
 | Unreal Gold 226 or original Unreal 226f | `CIFDrv-Unreal226-` | `System\Unreal.ini` |
 | Unreal Tournament (UT99) 432 or 436 | `CIFDrv-UT432-` | `System\UnrealTournament.ini` |
 
 > [!WARNING]
-> Original Unreal 225f crashes before the first frame with the Unreal 226
-> renderer in 86Box. Use the 226f patch for original Unreal.
+> Use the **Unreal225** ZIP for 225f. The Unreal226 DLL can crash 225f before
+> the first frame. If you upgrade from 225f to 226f, replace both renderer
+> files with the ones from the **Unreal226** ZIP.
 
 ## Installation
 
@@ -30,9 +32,11 @@ The release includes `SHA256SUMS.txt` for checking the downloads.
 4. Save the file and start the game. Open the game console and enter
    `CIFSTATS`. A line beginning with `CIFDrv: frame=` confirms the renderer is active.
 
-### Unreal Gold 226 and Unreal 226f
+### Unreal 225f, Unreal 226f and Unreal Gold 226
 
 Use these settings in `System\Unreal.ini` for 640×480 fullscreen on a 4 MB card.
+The 225f build has passed short tests of the opening flyby and Vortex2 in
+86Box. It still needs testing on a physical Rage Pro.
 
 ```ini
 [Engine.Engine]
