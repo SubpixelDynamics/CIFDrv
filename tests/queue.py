@@ -5,6 +5,8 @@ d=Path('.')
 s=(d/'Src/CifRender.cpp').read_text('latin1')
 code=r'''
 #include <windows.h>
+#include "CifProfile.h"
+FCifProfiler GCifProfile;
 #include <stdlib.h>
 #include <assert.h>
 #include "CifApi.h"

@@ -9,6 +9,8 @@ def cut(a,b,t=r):
     i=t.index(a)
     return t[i:t.index(b,i)]
 code=r'''#include <windows.h>
+#include "CifProfile.h"
+FCifProfiler GCifProfile;
 #include <assert.h>
 #include <math.h>
 #include "CifApi.h"

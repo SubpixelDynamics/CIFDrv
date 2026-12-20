@@ -12,6 +12,22 @@
 #define FORCEINLINE inline
 #endif
 
+FCifProfiler GCifProfile;
+
+static void CifReportCycles( DWORD Frame )
+{
+        FCifProfiler& P = GCifProfile;
+        debugf( NAME_Log, TEXT("CIFDrv cycles: through=%i frames=%i outside=%i frame=%i world=%i fog=%i actors=%i tiles=%i light=%i fogsample=%i lookup=%i stage=%i register=%i color=%i back=%i depth=%i setup=%i state=%i prim=%i begin=%i end=%i flip=%i"),
+                (INT)Frame, P.Frames, P.Average(CZ_Outside), P.Average(CZ_Frame),
+                P.Average(CZ_World), P.Average(CZ_Fog), P.Average(CZ_Actors), P.Average(CZ_Tiles),
+                P.Average(CZ_Light), P.Average(CZ_FogSample), P.Average(CZ_Lookup),
+                P.Average(CZ_Stage), P.Average(CZ_Register), P.Average(CZ_Color), P.Average(CZ_Back),
+                P.Average(CZ_Depth), P.Average(CZ_Setup),
+                P.Average(CZ_State), P.Average(CZ_Prim), P.Average(CZ_Begin),
+                P.Average(CZ_End), P.Average(CZ_Flip) );
+        P.Clear();
+}
+
 static FORCEINLINE int CifRound( FLOAT F )
 {
         return (F >= 0.0f) ? (int)(F + 0.5f) : (int)(F - 0.5f);
@@ -250,6 +266,7 @@ UCIFRenderDevice::UCIFRenderDevice()
         UseBilinear        = 0;
         UseMipmaps         = 1;
         UsePrecache        = 1;
+        UseBlitPresent     = 0;
         UseVSync           = 1;
         UseDither          = 1;
         UseLightmaps       = 1;
@@ -295,6 +312,7 @@ UCIFRenderDevice::UCIFRenderDevice()
         StatTiles          = 0;
         StatTexSwitches    = 0;
         StatBatches        = 0;
+        ProfileCycles      = 0;
         LogStats           = 1;
         LogStatsInterval   = 64;
         LogSpam            = 0;
@@ -524,6 +542,7 @@ static FORCEINLINE FLOAT CifFilterChannel( INT A, INT B, INT C, INT D, FLOAT X, 
 
 static void CifSampleLightmap( const FCifLightmap& Map, FLOAT U, FLOAT V, C3D_VTCF* Out, INT Fog=0 )
 {
+        FCifScope Timer(Fog ? CZ_FogSample : CZ_Light);
         FLOAT X = Clamp( U*Map.Width-0.5f, 0.f, (FLOAT)Map.MaxX );
         FLOAT Y = Clamp( V*Map.Height-0.5f, 0.f, (FLOAT)Map.MaxY );
         INT X0 = (INT)appFloor(X), Y0 = (INT)appFloor(Y);
@@ -932,7 +951,7 @@ C3D_BOOL UCIFRenderDevice::InitHardware( INT NewX, INT NewY )
         //    (Must happen BEFORE ATI3DCIF_Init - ATI SDK requirement, and the
         //     sequence Epic's D3DDrv uses for its own mode changes.)
         debugf( NAME_Init, TEXT("CIFDrv: stage 2: DirectDraw exclusive fullscreen %ix%i (mode set MUST precede ATI3DCIF_Init per the ATI SDK)"), NewX, NewY );
-        if( !DDraw.Init( (HWND)Viewport->GetWindow(), NewX, NewY ) )
+        if( !DDraw.Init( (HWND)Viewport->GetWindow(), NewX, NewY, UseBlitPresent ) )
         {
                 debugf( NAME_Error, TEXT("CIFDrv: InitHardware FAILED at stage 2 (DirectDraw - see the 'CIFDrv DDraw FAILED' line above)") );
                 return 0;
@@ -1124,6 +1143,7 @@ UBOOL UCIFRenderDevice::SetRes( INT NewX, INT NewY, INT NewColorBytes, UBOOL Ful
         // releases the DirectDraw object first).
         TexCache.Exit();
         ExitHardware();
+        CifCfgBool( TEXT("UseBlitPresent"),   UseBlitPresent );
         if( !InitHardware( NewX, NewY ) )
         {
                 ExitHardware();
@@ -1177,6 +1197,10 @@ UBOOL UCIFRenderDevice::SetRes( INT NewX, INT NewY, INT NewColorBytes, UBOOL Ful
         CifCfgBool( TEXT("VQModulate"),       VQModulate );
         CifCfgBool( TEXT("FlipZ"),            FlipZ );
         CifCfgBool( TEXT("FlipY"),            FlipY );
+        CifCfgBool( TEXT("ProfileCycles"),    ProfileCycles );
+        GCifProfile.Configure(ProfileCycles,GTimestamp);
+        if( ProfileCycles )
+                debugf( NAME_Init, TEXT("CIFDrv RDTSC profiling requested, active=%i"), GCifProfile.Enabled );
         CifCfgBool( TEXT("LogStats"),         LogStats );
         CifCfgBool( TEXT("LogSpam"),          LogSpam );
         CifCfgBool( TEXT("VQPlace"),          VQPlace );
@@ -1235,6 +1259,7 @@ UBOOL UCIFRenderDevice::SetRes( INT NewX, INT NewY, INT NewColorBytes, UBOOL Ful
 void UCIFRenderDevice::Exit()
 {
         guard(UCIFRenderDevice::Exit);
+        GCifProfile.Configure(0,0);
         TexCache.Exit();
         ExitHardware();
         unguard;
@@ -1337,14 +1362,15 @@ UBOOL UCIFRenderDevice::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 UBOOL UCIFRenderDevice::BeginPass( UBOOL First, DWORD ClearPixel )
 {
         bFrameActive = bFrameDrawn = 0;
-        if( First && !DDraw.ColorFill(ClearPixel) )
+        FCifScope Timer(CZ_Setup);
+        if( First && !CIF_TIMED(CZ_Color, DDraw.ColorFill(ClearPixel)) )
                 return 0;
         DWORD Pitch=0;
-        void* pBack=DDraw.LockBack(Pitch);
+        void* pBack=CIF_TIMED(CZ_Back, DDraw.LockBack(Pitch));
         if( !pBack ) return 0;
-        DDraw.UnlockBack();
-        if( bHasZBuffer && !DDraw.DepthFillZ(FlipZ ? 0 : 0xffff,
-                Presented < 2 || DDraw.PendingRestore() || (First && !(Presented % 256)),Pitch) )
+        CIF_TIMED(CZ_Back, DDraw.UnlockBack());
+        if( bHasZBuffer && !CIF_TIMED(CZ_Depth, DDraw.DepthFillZ(FlipZ ? 0 : 0xffff,
+                Presented < 2 || DDraw.PendingRestore() || (First && !(Presented % 256)),Pitch)) )
                 return 0;
         // Recovery can occur during either fill or the lock. Do not use
         // registrations or depth contents from before the loss.
@@ -1399,7 +1425,7 @@ UBOOL UCIFRenderDevice::BeginPass( UBOOL First, DWORD ClearPixel )
         C3D_ETPERSPCOR Persp = C3D_ETPC_THREE; // SDK-recommended perspective quality
         CifSetState( C3D_ERS_TMAP_PERSP_COR, &Persp );
 
-        if( FCifApi::RenderBegin(hRC)!=C3D_EC_OK )
+        if( CIF_TIMED(CZ_Begin, FCifApi::RenderBegin(hRC))!=C3D_EC_OK )
         {
                 if( (RenderBeginFails++ % 256)==0 )
                         debugf(NAME_Error,TEXT("CIFDrv: RenderBegin failed at frame %i"),(INT)FrameCounter);
@@ -1484,7 +1510,7 @@ void UCIFRenderDevice::SubmitFrame()
                 {
                         if( !bHasZBuffer ) continue;
                         bFrameActive=bFrameDrawn=0;
-                        if( FCifApi::RenderEnd()!=C3D_EC_OK ){ StatCifErrs++; return; }
+                        if( CIF_TIMED(CZ_End, FCifApi::RenderEnd())!=C3D_EC_OK ){ StatCifErrs++; return; }
                         LastPrim=0xffffffffUL;
                         if( !BeginPass(0,0) ) return;
                 }
@@ -1504,6 +1530,9 @@ void UCIFRenderDevice::SubmitFrame()
 void UCIFRenderDevice::Lock( FPlane InFlashScale, FPlane InFlashFog, FPlane ScreenClear, DWORD RenderLockFlags, BYTE* HitData, INT* HitSize )
 {
         guard(UCIFRenderDevice::Lock);
+        if( GCifProfile.Frame(LogStatsInterval > 0 ? LogStatsInterval : 256) )
+                CifReportCycles(FrameCounter);
+        FCifScope Timer(CZ_Frame);
         FlashScale = InFlashScale;
         FlashFog   = InFlashFog;
         if( HitData && HitSize )
@@ -1609,6 +1638,7 @@ void UCIFRenderDevice::SaveCapture()
 void UCIFRenderDevice::Unlock( UBOOL Blit )
 {
         guard(UCIFRenderDevice::Unlock);
+        FCifScope Timer(CZ_Frame);
         // The back buffer is not locked anymore (see Lock) - submit whatever
         // is still batched, then end the frame and flip directly.
         FlushBatch();
@@ -1621,7 +1651,7 @@ void UCIFRenderDevice::Unlock( UBOOL Blit )
                 C3D_HTX Empty=NULL;
                 CifSetState(C3D_ERS_TMAP_EN,&Off);
                 CifSetState(C3D_ERS_TMAP_SELECT,&Empty);
-                if( FCifApi::RenderEnd() != C3D_EC_OK )
+                if( CIF_TIMED(CZ_End, FCifApi::RenderEnd()) != C3D_EC_OK )
                 {
                         StatCifErrs++;
                         bFrameDrawn = 0;
@@ -1643,15 +1673,15 @@ void UCIFRenderDevice::Unlock( UBOOL Blit )
         // every buffer safe to present.
         if( Blit && bHardwareReady && bFrameDrawn )
         {
-                if( DDraw.Flip( UseVSync ? 0 : 1 ) )
+                if( CIF_TIMED(CZ_Flip, DDraw.Present( UseVSync ? 0 : 1 )) )
                 {
                         if( ++Presented == 1 )
-                                debugf( NAME_Log, TEXT("CIFDrv 2.3.21: first CIF RenderEnd and DirectDraw Flip succeeded (frame %i)"), (INT)FrameCounter );
+                                debugf( NAME_Log, TEXT("CIFDrv 2.3.21: first CIF RenderEnd and DirectDraw %s succeeded (frame %i)"), DDraw.UsesBlit() ? TEXT("Blt") : TEXT("Flip"), (INT)FrameCounter );
                 }
                 else if( ++FlipFailures <= 4 )
-                        debugf( NAME_Error, TEXT("CIFDrv: DirectDraw Flip failed (frame %i)"), (INT)FrameCounter );
+                        debugf( NAME_Error, TEXT("CIFDrv: DirectDraw %s failed (frame %i)"), DDraw.UsesBlit() ? TEXT("Blt") : TEXT("Flip"), (INT)FrameCounter );
         }
-        // A failed flip can occur while the game is still in the background.
+        // Presentation can fail while the game is still in the background.
         // Consume the loss flag only after a successful LockBack next frame.
         bFrameDrawn = 0;
         unguard;
@@ -1660,6 +1690,7 @@ void UCIFRenderDevice::Unlock( UBOOL Blit )
 void UCIFRenderDevice::ClearZ( FSceneNode* Frame )
 {
         guard(UCIFRenderDevice::ClearZ);
+        FCifScope Timer(CZ_Frame);
         if( !bFrameActive || !bHasZBuffer )
                 return;
         if( SubmitSerial == ZClearSerial )
@@ -1673,7 +1704,7 @@ void UCIFRenderDevice::ClearZ( FSceneNode* Frame )
                 return;
         }
         bFrameActive = bFrameDrawn = 0;
-        if( FCifApi::RenderEnd() != C3D_EC_OK )
+        if( CIF_TIMED(CZ_End, FCifApi::RenderEnd()) != C3D_EC_OK )
         {
                 StatCifErrs++;
                 return;
@@ -1687,6 +1718,7 @@ void UCIFRenderDevice::ClearZ( FSceneNode* Frame )
 void UCIFRenderDevice::EndFlash()
 {
         guard(UCIFRenderDevice::EndFlash);
+        FCifScope Timer(CZ_Frame);
         if( !bFrameActive )
                 return;
         if( FlashScale==FPlane(.5,.5,.5,0) && FlashFog==FPlane(0,0,0,0) )
@@ -1805,6 +1837,7 @@ FCifTexture* UCIFRenderDevice::AcquireTexture( FTextureInfo* Info, C3D_BOOL Mask
 void UCIFRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surface, FSurfaceFacet& Facet )
 {
         guard(UCIFRenderDevice::DrawComplexSurface);
+        FCifScope Timer(CZ_World);
         if( !bFrameActive || !Frame || !Surface.Texture || (Surface.PolyFlags & PF_Invisible) )
                 return;
         StatSurfs++;
@@ -1856,6 +1889,7 @@ void UCIFRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surf
         // Keep all base polygons ahead of the fog overlay for correct blending.
         for( INT Pass=0; Pass<(Fog?2:1); Pass++ )
         {
+                FCifScope PassTimer(Pass ? CZ_Fog : CZ_World);
                 INT FogOffset=0;
                 FCifLightmap Map;
                 if( Pass )
@@ -2080,6 +2114,7 @@ static INT CifClipGouraud( FTransTexture** In, INT Count, FTransTexture** Out, F
 void UCIFRenderDevice::DrawGouraudPolygon( FSceneNode* Frame, FTextureInfo& Info, FTransTexture** Pts, INT NumPts, DWORD PolyFlags, FSpanBuffer* Span )
 {
         guard(UCIFRenderDevice::DrawGouraudPolygon);
+        FCifScope Timer(CZ_Actors);
         if( !bFrameActive || (PolyFlags & PF_Invisible) || NumPts < 3 )
                 return;
         if( NumPts > CIF_MAX_POLY ) return;
@@ -2215,6 +2250,7 @@ void UCIFRenderDevice::DrawGouraudPolygon( FSceneNode* Frame, FTextureInfo& Info
 void UCIFRenderDevice::DrawTile( FSceneNode* Frame, FTextureInfo& Info, FLOAT X, FLOAT Y, FLOAT XL, FLOAT YL, FLOAT U, FLOAT V, FLOAT UL, FLOAT VL, FSpanBuffer* Span, FLOAT Z, FPlane Color, FPlane Fog, DWORD PolyFlags )
 {
         guard(UCIFRenderDevice::DrawTile);
+        FCifScope Timer(CZ_Tiles);
         if( !bFrameActive || (PolyFlags & PF_Invisible) || Z < CIF_NEAR_CLIP )
                 return;
         if( XL <= 0.0f || YL <= 0.0f )
@@ -2282,6 +2318,7 @@ void UCIFRenderDevice::DrawTile( FSceneNode* Frame, FTextureInfo& Info, FLOAT X,
 void UCIFRenderDevice::Draw2DLine( FSceneNode* Frame, FPlane Color, DWORD LineFlags, FVector P1, FVector P2 )
 {
         guard(UCIFRenderDevice::Draw2DLine);
+        FCifScope Timer(CZ_Tiles);
         if( !bFrameActive )
                 return;
         SetTMapEnable( 0, NULL );
@@ -2315,6 +2352,7 @@ void UCIFRenderDevice::Draw2DLine( FSceneNode* Frame, FPlane Color, DWORD LineFl
 void UCIFRenderDevice::Draw3DLine( FSceneNode* Frame, FPlane Color, DWORD LineFlags, FVector P1, FVector P2 )
 {
         guard(UCIFRenderDevice::Draw3DLine);
+        FCifScope Timer(CZ_Tiles);
         P1 = P1.TransformPointBy( Frame->Coords );
         P2 = P2.TransformPointBy( Frame->Coords );
         if( Frame->Viewport->IsOrtho() )
@@ -2343,6 +2381,7 @@ void UCIFRenderDevice::Draw3DLine( FSceneNode* Frame, FPlane Color, DWORD LineFl
 void UCIFRenderDevice::Draw2DPoint( FSceneNode* Frame, FPlane Color, DWORD LineFlags, FLOAT X1, FLOAT Y1, FLOAT X2, FLOAT Y2, FLOAT Z )
 {
         guard(UCIFRenderDevice::Draw2DPoint);
+        FCifScope Timer(CZ_Tiles);
         if( !bFrameActive || Z < CIF_NEAR_CLIP )
                 return;
         SetTMapEnable( 0, NULL );
@@ -2402,6 +2441,7 @@ void UCIFRenderDevice::PopHit( INT Count, UBOOL bForce )
 void UCIFRenderDevice::PrecacheTexture( FTextureInfo& Info, DWORD PolyFlags )
 {
         guard(UCIFRenderDevice::PrecacheTexture);
+        FCifScope Timer(CZ_Lookup);
 #if CIFDRV_ENGINE == 2
         if( UsePrecache && bHardwareReady && !GIsEditor )
                 TexCache.Precache( &Info, (PolyFlags & PF_Masked) ? 1 : 0 );

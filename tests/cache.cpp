@@ -1,6 +1,7 @@
 #define private public
 #include "../Src/CifTextureCache.cpp"
 #undef private
+FCifProfiler GCifProfile;
 static bool failPal,failReg,failUnreg,failDestroy;
 static int pals,regs;
 static C3D_EC WINAPI palette(C3D_ECI_TMAP_TYPE,void* p,C3D_PHTXPAL h){

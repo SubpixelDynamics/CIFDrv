@@ -236,6 +236,10 @@ SOURCE=.\Inc\CifTextureCache.h
 # End Source File
 # Begin Source File
 
+SOURCE=.\Inc\CifProfile.h
+# End Source File
+# Begin Source File
+
 SOURCE=.\Inc\CIFDrv.h
 # End Source File
 # End Group

@@ -27,7 +27,11 @@ Description=In UT432, upload matching VQ textures when space is available. Disab
 
 [CIFDrv.CIFRenderDevice.UseVSync]
 Caption=Use vsync
-Description=Flip waits for vblank. Off = faster frame rate, may tear.
+Description=Wait for vertical blank when flipping. Some drivers ignore the off setting.
+
+[CIFDrv.CIFRenderDevice.UseBlitPresent]
+Caption=Copy frames to the screen
+Description=Use a DirectDraw blit instead of flipping. May cause tearing and use more video memory bandwidth. Default off.
 
 [CIFDrv.CIFRenderDevice.UseDither]
 Caption=Use dithering
@@ -64,6 +68,10 @@ Description=Apply vertex colours and lighting to VQ textures.
 [CIFDrv.CIFRenderDevice.WorldLightFloor]
 Caption=World light floor
 Description=Percentage of unlit colour retained on lightmapped world surfaces, from 0 to 100. Default 35.
+
+[CIFDrv.CIFRenderDevice.ProfileCycles]
+Caption=Profile renderer cycles
+Description=Report exclusive CPU cycles per frame using RDTSC. Uses the statistics interval. Default off.
 
 [CIFDrv.CIFRenderDevice.LogStats]
 Caption=Log statistics

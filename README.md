@@ -73,6 +73,26 @@ MaxTextureCacheMB=3
 UsePrecache=1
 ```
 
+## Optional blit presentation
+
+CIFDrv flips between the front and back buffers by default. If your driver
+still waits for vertical blank with `UseVSync=0`, try copying each finished
+frame to the screen. Add the following setting to your game's INI file and
+restart the game.
+
+```ini
+[CIFDrv.CIFRenderDevice]
+UseBlitPresent=1
+```
+
+Look for `DirectDraw Blt succeeded` in the game log. If the driver reports
+that it cannot blit, CIFDrv logs the fallback and uses page flipping until
+the next display mode change or restart. `UseVSync` applies only to flips.
+
+Blitting can cause tearing and uses extra video memory bandwidth. Compare
+the same scene on your card before keeping it enabled. Set `UseBlitPresent=0`
+to restore the default.
+
 ## Optional texture compression
 
 CIFDrv can load compressed `.VQT` textures to reduce video memory use.
@@ -110,6 +130,8 @@ Change these settings under `[CIFDrv.CIFRenderDevice]` and restart the game.
 | UT stops while loading a map | Set `UsePrecache=0` to disable experimental texture precaching. UT may still display **PRECACHING**. See the [UT diagnostics](UT-Precache.txt) for log details. |
 | Dark areas look too bright | Set `WorldLightFloor=0` to remove the minimum brightness on lightmapped surfaces. The default is `35`. |
 | Volumetric fog affects performance | Set `VolumetricLighting=0` to disable the fog pass. |
+
+For per-frame CPU timings, see [Cycle profiling](RENDERING.md#cycle-profiling).
 
 To switch back to your previous renderer, close the game and restore the
 configuration file and any CIFDrv files you backed up.

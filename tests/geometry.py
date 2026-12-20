@@ -6,6 +6,8 @@ r=(d/'Src/CifRender.cpp').read_text('latin1')
 def take(a,b):
     return r[r.index(a):r.index(b,r.index(a))]
 code='''#include <windows.h>
+#include "CifProfile.h"
+FCifProfiler GCifProfile;
 #include "Engine.h"
 #ifndef FORCEINLINE
 #define FORCEINLINE inline

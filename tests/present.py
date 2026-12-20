@@ -1,9 +1,15 @@
-"""Exercise the actual Unlock path with deterministic RenderEnd and Flip outcomes."""
+"""Exercise the actual Unlock and DirectDraw Present paths with fake surfaces."""
 from pathlib import Path
 from subprocess import run
 r=Path('Src/CifRender.cpp').read_text('latin1')
+dd=Path('Src/CifDDraw.cpp').read_text('latin1')
+present=dd[dd.index('C3D_BOOL FCifDDraw::Present('):dd.index('C3D_BOOL FCifDDraw::Recover()')]
+assert 'UseBlitPresent     = 0;' in r
+assert r.index('CifCfgBool( TEXT("UseBlitPresent")') < r.index('if( !InitHardware( NewX, NewY ) )')
 i=r.index('void UCIFRenderDevice::Unlock( UBOOL Blit )')
 code='''#include <assert.h>
+#include "CifProfile.h"
+FCifProfiler GCifProfile;
 #define guard(x)
 #define unguard
 #define C3D_EC_OK 0
@@ -18,10 +24,33 @@ enum {C3D_ERS_TMAP_EN=1,C3D_ERS_TMAP_SELECT};
 int logs,errors,failEnd,step;
 void debugf(int level,const char*,...){if(level==NAME_Log)logs++;else errors++;}
 struct FCifApi {static int RenderEnd(){assert(step==2);step=0;return failEnd;}};
+typedef int HRESULT;
+enum {DD_OK=0, DDERR_SURFACELOST=-1, DDERR_UNSUPPORTED=-2, DDERR_NOBLTHW=-3,
+      DDBLT_WAIT=1, DDFLIP_WAIT=2, DDFLIP_NOVSYNC=4};
+#define FAILED(x) ((x)<0)
+struct Surface {
+    int flips,blits,flags,flipResult,blitResult;
+    Surface* source;
+    HRESULT Flip(void* target,int f){
+        assert(!target); flags=f; flips++; return flipResult;
+    }
+    HRESULT Blt(void* dst,Surface* src,void* rect,int f,void* fx){
+        assert(!dst && !rect && !fx && f==DDBLT_WAIT);
+        source=src; blits++; return blitResult;
+    }
+};
+struct FCifDDraw {
+    Surface *Primary,*Back;
+    int bBlitPresent,recoveries;
+    int UsesBlit() const {return bBlitPresent;}
+    void Recover(){recoveries++;}
+    C3D_BOOL Present(C3D_BOOL);
+};
+'''+present+'''
 struct UCIFRenderDevice {
     int StatCifErrs,bFrameActive,bFrameDrawn,bHardwareReady,UseVSync,Presented,FlipFailures,FrameCounter;
     struct Cache {int uploads; void SetInFrame(int){} void ProcessStaged(){uploads++;}} TexCache;
-    struct DD {int calls,fail; int Flip(int){calls++;return !fail;}} DDraw;
+    FCifDDraw DDraw;
     int Recording; void SubmitFrame(){assert(0);} void SaveCapture(){}
     void FlushBatch(){}
     void CifSetState(int op,void* value){
@@ -35,16 +64,32 @@ struct UCIFRenderDevice {
 '''+r[i:r.index('\n}',i)+2]+'''
 int main(){
     UCIFRenderDevice d={0};
+    Surface front={0},back={0};
+    d.DDraw.Primary=&front; d.DDraw.Back=&back;
     failEnd=1;d.frame(1);
-    assert(d.StatCifErrs==1 && !d.DDraw.calls && !d.TexCache.uploads && !logs);
-    failEnd=0;d.frame(0);assert(!d.DDraw.calls && !logs);
-    d.DDraw.fail=1;d.frame(1);assert(d.FlipFailures==1 && errors==1 && !logs && !d.Presented);
-    d.DDraw.fail=0;d.frame(1);d.frame(1);
-    assert(d.Presented==2 && logs==1 && d.DDraw.calls==3 && !d.bFrameDrawn);
+    assert(d.StatCifErrs==1 && !front.flips && !d.TexCache.uploads && !logs);
+    failEnd=0;d.frame(0);assert(!front.flips && !logs);
+    front.flipResult=-4;d.frame(1);assert(d.FlipFailures==1 && errors==1 && !logs && !d.Presented);
+    front.flipResult=0;d.UseVSync=1;d.frame(1);d.frame(1);
+    assert(d.Presented==2 && logs==1 && front.flips==3 && !d.bFrameDrawn);
+    assert(front.flags==DDFLIP_WAIT && !front.blits);
+    d.DDraw.bBlitPresent=1;
+    d.frame(0);assert(!front.blits);
+    d.frame(1);assert(front.blits==1 && front.source==&back && d.Presented==3 && front.flips==3);
+    front.blitResult=DDERR_SURFACELOST;
+    d.frame(1);assert(d.DDraw.recoveries==1 && front.flips==3 && d.Presented==3);
+    assert(d.DDraw.UsesBlit() && d.FlipFailures==2);
+    front.blitResult=DDERR_UNSUPPORTED;
+    d.UseVSync=0;d.frame(1);
+    assert(!d.DDraw.UsesBlit() && front.flips==4 && front.blits==3 && d.Presented==4);
+    assert(front.flags==(DDFLIP_WAIT|DDFLIP_NOVSYNC));
+    d.frame(1);assert(front.blits==3 && front.flips==5 && d.Presented==5);
+    d.DDraw.bBlitPresent=1;front.blitResult=DDERR_NOBLTHW;front.flipResult=DDERR_SURFACELOST;
+    d.frame(1);assert(d.DDraw.recoveries==2 && d.Presented==5 && d.FlipFailures==3);
     return 0;
 }
 '''
 Path('present.cpp').write_text(code)
-run(['cl','/nologo','/MT','/O2','present.cpp'],check=True)
+run(['cl','/nologo','/MT','/O2','/IInc','present.cpp'],check=True)
 run([str(Path('present.exe').resolve())],check=True)
-print('RenderEnd, flip failure and first presentation checks passed')
+print('RenderEnd, flip flags, blit presentation, fallback and surface loss passed')

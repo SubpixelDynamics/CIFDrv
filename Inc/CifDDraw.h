@@ -31,7 +31,7 @@ public:
 
 	// Fullscreen exclusive mode at 16bpp. Must be called before ATI3DCIF_Init.
 	// Returns 0 on any failure (caller then aborts SetRes).
-	C3D_BOOL Init( HWND Window, DWORD Width, DWORD Height );
+	C3D_BOOL Init( HWND Window, DWORD Width, DWORD Height, C3D_BOOL UseBlitPresent );
 	void     Exit();
 
 	// DDBLT_COLORFILL the back buffer (DDBLT_WAIT) - the first step of
@@ -53,8 +53,9 @@ public:
 	void*    LockBack( DWORD& PitchPixels );
 	void     UnlockBack();
 
-	// Flip back -> front. DDFLIP_WAIT always; adds DDFLIP_NOVSYNC when NoVSync.
-	C3D_BOOL Flip( C3D_BOOL NoVSync );
+	// Copy or flip the completed frame. NoVSync applies only to flips.
+	C3D_BOOL Present( C3D_BOOL NoVSync );
+	C3D_BOOL UsesBlit() const { return bBlitPresent; }
 
 	// True if the back surface was lost (alt-tab etc.); restores it.
 	C3D_BOOL Recover();
@@ -130,6 +131,7 @@ private:
 	LPDIRECTDRAWSURFACE ZSurf;         // VRAM z-buffer surface (attached to Back)
 	void*               ZPtr;          // z surface address (learned at Init)
 	DWORD               ZPitchPixels;  // z pitch in pixels (16-bit z)
+	C3D_BOOL            bBlitPresent;
 	C3D_BOOL            bRestored;     // set by Recover(); consumed by WasRestored()
 };
 

@@ -11,6 +11,7 @@
 #include "Engine.h"
 #include "UnRender.h"
 #include "CifApi.h"
+#include "CifProfile.h"
 #include "CifDDraw.h"
 #include "CifTextureCache.h"
 
@@ -1503,6 +1504,7 @@ C3D_BOOL FCifTextureCache::TileStagedVQ( FCifStaged* S )
 C3D_BOOL FCifTextureCache::StageTextureVQ( FCifStaged* S, FTextureInfo* Info, C3D_BOOL Masked )
 {
         guard(FCifTextureCache::StageTextureVQ);
+        FCifScope Timer(CZ_Stage);
         VQLookups++;
         // 2.3.4: the NoVQ experiment switch - when set, every texture goes
         // through the machine-proven RGB1555 path below.  This is the
@@ -1703,6 +1705,7 @@ FCifStaged::~FCifStaged()
 C3D_BOOL FCifTextureCache::StageTexture( FCifStaged* S, FTextureInfo* Info, C3D_BOOL Masked )
 {
         guard(FCifTextureCache::StageTexture);
+        FCifScope Timer(CZ_Stage);
 
         // 2.3.1: try the pre-converted VQ texture first (UVQConv output,
         // SDK ETF_VQ recipe).  CPU-only file load - safe inside the 3D
@@ -1962,6 +1965,7 @@ FCifStaged* FCifTextureCache::FindStaged( QWORD CacheID )
 C3D_BOOL FCifTextureCache::RegisterStaged( FCifStaged* S )
 {
         guard(FCifTextureCache::RegisterStaged);
+        FCifScope Timer(CZ_Register);
         if( !Arena || !DDraw )
         {
                 RegisterFailures++;
@@ -2426,6 +2430,7 @@ void FCifTextureCache::Precache( FTextureInfo* Info, C3D_BOOL Masked )
 FCifTexture* FCifTextureCache::GetTexture( FTextureInfo* Info, C3D_BOOL Masked )
 {
         guard(FCifTextureCache::GetTexture);
+        FCifScope Timer(CZ_Lookup);
         if( !Info || Info->CacheID == 0 )
                 return NULL;
 

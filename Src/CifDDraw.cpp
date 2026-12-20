@@ -99,6 +99,7 @@ FCifDDraw::FCifDDraw()
 ,       ZSurf( NULL )
 ,       ZPtr( NULL )
 ,       ZPitchPixels( 0 )
+,       bBlitPresent( 0 )
 ,       bRestored( 0 )
 {}
 
@@ -109,13 +110,14 @@ FCifDDraw::~FCifDDraw()
 
 typedef HRESULT (WINAPI *PFN_DirectDrawCreate)( GUID FAR*, LPDIRECTDRAW FAR*, IUnknown FAR* );
 
-C3D_BOOL FCifDDraw::Init( HWND InWindow, DWORD InWidth, DWORD InHeight )
+C3D_BOOL FCifDDraw::Init( HWND InWindow, DWORD InWidth, DWORD InHeight, C3D_BOOL UseBlitPresent )
 {
         guard(FCifDDraw::Init);
         Exit();
 
         Window = InWindow;
         ManualZ = 0;
+        bBlitPresent = UseBlitPresent;
         Width  = InWidth;
         Height = InHeight;
         if( !Window || !Width || !Height )
@@ -635,11 +637,25 @@ void FCifDDraw::UnlockSurface( LPDIRECTDRAWSURFACE Surf )
                 Surf->Unlock( NULL );
 }
 
-C3D_BOOL FCifDDraw::Flip( C3D_BOOL NoVSync )
+C3D_BOOL FCifDDraw::Present( C3D_BOOL NoVSync )
 {
-        if( !Primary )
+        if( !Primary || !Back )
                 return 0;
-        HRESULT h = Primary->Flip( NULL, DDFLIP_WAIT | (NoVSync ? DDFLIP_NOVSYNC : 0) );
+
+        HRESULT h = DD_OK;
+        if( bBlitPresent )
+        {
+                h = Primary->Blt( NULL, Back, NULL, DDBLT_WAIT, NULL );
+                // Only retry unsupported copies. A lost surface needs recovery
+                // and a fresh frame before it can be presented safely.
+                if( h==DDERR_UNSUPPORTED || h==DDERR_NOBLTHW )
+                {
+                        debugf( NAME_Log, TEXT("CIFDrv: DirectDraw Blt unsupported (0x%08X), switching to Flip"), (INT)h );
+                        bBlitPresent = 0;
+                }
+        }
+        if( !bBlitPresent )
+                h = Primary->Flip( NULL, DDFLIP_WAIT | (NoVSync ? DDFLIP_NOVSYNC : 0) );
         if( FAILED( h ) )
         {
                 if( h == DDERR_SURFACELOST )

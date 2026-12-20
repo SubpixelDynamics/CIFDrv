@@ -28,6 +28,7 @@ typedef char Check225DeviceSize[sizeof(URenderDevice) == 160 ? 1 : -1];
 
 // --- CIF driver parts ---
 #include "CifApi.h"
+#include "CifProfile.h"
 #include "CifDDraw.h"
 #include "CifTextureCache.h"
 
@@ -59,6 +60,7 @@ public:
         BITFIELD UseBilinear;         // Smooth magnified textures.
         BITFIELD UseMipmaps;          // register engine mip chains (default 1)
         BITFIELD UsePrecache;         // Allow UT432 to pre-load VQ textures.
+        BITFIELD UseBlitPresent;      // copy back to primary (default 0)
         BITFIELD UseVSync;            // vblank-synced flip (default 1)
         BITFIELD UseDither;           // CIF dithering (default 1)
         BITFIELD UseLightmaps;        // per-vertex lightmap sampling (default 1)
@@ -70,6 +72,7 @@ public:
         BITFIELD FlipZ;
         BITFIELD FlipY;
         INT      MaxTextureCacheMB;   // Zero disables the soft budget.
+        BITFIELD ProfileCycles;
         BITFIELD LogStats;
         INT      LogStatsInterval;
         BITFIELD LogSpam;
@@ -90,6 +93,7 @@ public:
                 new(GetClass(),TEXT("UseBilinear"),       RF_Public)UBoolProperty( CPP_PROPERTY(UseBilinear       ), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("UseMipmaps"),        RF_Public)UBoolProperty( CPP_PROPERTY(UseMipmaps        ), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("UsePrecache"),       RF_Public)UBoolProperty( CPP_PROPERTY(UsePrecache       ), TEXT("Options"), CPF_Config );
+                new(GetClass(),TEXT("UseBlitPresent"),    RF_Public)UBoolProperty( CPP_PROPERTY(UseBlitPresent    ), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("UseVSync"),          RF_Public)UBoolProperty( CPP_PROPERTY(UseVSync          ), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("UseDither"),         RF_Public)UBoolProperty( CPP_PROPERTY(UseDither         ), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("UseLightmaps"),      RF_Public)UBoolProperty( CPP_PROPERTY(UseLightmaps      ), TEXT("Options"), CPF_Config );
@@ -97,6 +101,7 @@ public:
                 new(GetClass(),TEXT("VQMips"),            RF_Public)UBoolProperty( CPP_PROPERTY(VQMips            ), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("VQTile"),            RF_Public)UBoolProperty( CPP_PROPERTY(VQTile            ), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("VQModulate"),        RF_Public)UBoolProperty( CPP_PROPERTY(VQModulate        ), TEXT("Options"), CPF_Config );
+                new(GetClass(),TEXT("ProfileCycles"),          RF_Public)UBoolProperty( CPP_PROPERTY(ProfileCycles          ), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("LogStats"),          RF_Public)UBoolProperty( CPP_PROPERTY(LogStats          ), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("WorldLightFloor"), RF_Public)UIntProperty ( CPP_PROPERTY(WorldLightFloor ), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("MaxTextureCacheMB"), RF_Public)UIntProperty ( CPP_PROPERTY(MaxTextureCacheMB ), TEXT("Options"), CPF_Config );
@@ -186,6 +191,7 @@ private:
                         appMemcpy(&Value,D,sizeof(Value));
                         return QueueCommand((INT)S,Value,NULL);
                 }
+                FCifScope Timer(CZ_State);
                 C3D_EC Ec = FCifApi::ContextSetState( hRC, S, D );
                 if( Ec != C3D_EC_OK )
                 {
@@ -202,6 +208,7 @@ private:
         C3D_EC CifRenderStrip( C3D_VSTRIP V, C3D_UINT32 N )
         {
                 if( Recording ) return QueueCommand(-2,N,(const C3D_VTCF*)V);
+                FCifScope Timer(CZ_Prim);
                 C3D_EC Ec = FCifApi::RenderPrimStrip( V, N );
                 if( Ec != C3D_EC_OK )
                 {
@@ -219,6 +226,7 @@ private:
         {
                 // FlushBatch constructs a contiguous vertex array in list order.
                 if( Recording ) return QueueCommand(-1,N,BatchVerts);
+                FCifScope Timer(CZ_Prim);
                 C3D_EC Ec = FCifApi::RenderPrimList( V, N );
                 if( Ec != C3D_EC_OK )
                 {

@@ -65,3 +65,44 @@ mip index maps. Each entry contains four 16-bit texels. Each byte in a map
 selects a 2 by 2 block. The on-disk tag 1tqv indicates RGB565 codebook
 words. The loader converts older 0tqv RGB1555 words on input. Keep the
 codebook format independent of the framebuffer pixel format.
+
+## Cycle profiling
+
+Set these options in the game's INI file and restart the game.
+
+```ini
+[CIFDrv.CIFRenderDevice]
+ProfileCycles=1
+LogStatsInterval=64
+```
+
+Look for `RDTSC profiling requested, active=1` in the game log. If the engine
+reports no timestamp counter, CIFDrv logs `active=0` and skips profiling.
+Set `ProfileCycles=0` (the default) to stop collecting timings.
+
+Each `CIFDrv cycles` line gives average timestamp ticks per frame over
+`frames` completed intervals, ending at frame `through`. An interval runs
+from one renderer Lock to the next. The reporting interval defaults to 64
+frames and falls back to 256 for nonpositive values. Profiling works with
+`LogStats` off.
+
+| Fields | What they measure |
+| --- | --- |
+| `outside` | Gaps between timed callbacks, including engine work and profile reporting |
+| `frame` | Frame management, queue replay overhead, depth resets and screen flashes |
+| `world`, `fog`, `actors`, `tiles` | World surfaces, fog pass, Gouraud polygons, and tiles, lines and points |
+| `light`, `fogsample` | Lightmap and fog map sampling |
+| `lookup`, `stage`, `register` | Texture lookup, preparation and registration including eviction |
+| `color`, `back`, `depth` | DirectDraw colour fill, back-buffer lock and unlock, and depth fill |
+| `setup`, `begin`, `end` | Remaining pass setup, CIF RenderBegin and RenderEnd |
+| `state`, `prim`, `flip` | CIF state changes, primitive submission and DirectDraw presentation (flip or blit) |
+
+The `presented` and `flipfail` counters cover both presentation modes.
+An unsupported blit followed by a successful flip counts as one presentation.
+
+Nested calls charge only the innermost category. Sum all fields in the
+table for a full frame. Divide by the timestamp frequency in MHz for
+microseconds. Driver calls can include waits. These timings include counter
+overhead and use unserialized RDTSC, so compare repeated runs with profiling
+off before drawing conclusions about small differences. Emulated ticks
+describe the guest, not host CPU usage or physical Rage Pro performance.
