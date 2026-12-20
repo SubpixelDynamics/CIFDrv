@@ -85,4 +85,5 @@ workflows. Put both private repos under the same owner as CIFDrv. Create a
 only. Limit approvals to trusted maintainers. Never run unreviewed code with
 these checkouts. Public workflow logs and artifacts must stay free of SDK files.
 
+See [renderer constraints](RENDERING.md) for frame and texture lifetimes.
 See [third-party dependencies](THIRD_PARTY.md) for provenance and terms.

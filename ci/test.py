@@ -1,18 +1,31 @@
 """Run generated host tests away from the working tree."""
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
+# Unreal looks up every registered option in the INT file.
+header = (root / "Inc/CIFDrv.h").read_text(encoding="latin1")
+options = re.findall(r'new\(GetClass\(\),TEXT\("(\w+)"\)', header)
+messages = (root / "CIFDrv.int").read_text(encoding="latin1")
+if not options:
+    raise SystemExit("No renderer settings found")
+for option in options:
+    section = f"[CIFDrv.CIFRenderDevice.{option}]"
+    if messages.count(section) != 1:
+        raise SystemExit(f"Missing or duplicate localisation for {option}")
+
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
     for name in ("Src", "Inc", "tests"):
         shutil.copytree(root / name, work / name)
 
+    exceptions = "/GX" if sys.argv[1:] == ["vc6"] else "/EHsc"
     for engine in (1, 2):
-        subprocess.run(["cl", "/nologo", "/O2", "/MT", "/GX", "/Itests", "/IInc",
+        subprocess.run(["cl", "/nologo", "/O2", "/MT", exceptions, "/Itests", "/IInc",
                         f"/DCIFDRV_ENGINE={engine}", "tests/cache.cpp", "/Fecache.exe"],
                        check=True, cwd=work)
         subprocess.run([str(work / "cache.exe")], check=True, cwd=work)

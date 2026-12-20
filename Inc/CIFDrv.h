@@ -1,47 +1,17 @@
 #ifndef _CIF_DRV_H_
 #define _CIF_DRV_H_
 
-/*===============================================================================
-        CIFDrv.h - UCIFRenderDevice
-
-        An URenderDevice implementation for Unreal Engine 1 that renders through
-        the ATI 3D CIF API (ati3dcif.dll) on ATI 3D Rage / Rage Pro hardware.
-
-        2.2.5 - the geometry-clipping round (CIFPROBE 2.6.1 GFX5 evidence):
-        every projected polygon is clipped to its scene-frame rectangle in
-        SCREEN space before it reaches CIF (the ATI3DCIF.H "Current
-        Restrictions" demand software pre-clip to X -2048..+2047, Y
-        -4096..+4095; CIF has no hardware clipping at all).  2.2.4 clipped
-        view-space Z only, so near-camera geometry projected far outside the
-        documented range and the Rage Pro setup engine rasterized undefined
-        garbage - the in-game "flashing bunch of colors".  See the 2.2.5
-        block in CifRender.cpp for the full trail.
-
-        The class is written against the ORIGINAL retail UE1 headers (from
-        _origSource: UnrealGoldPubSrc / ut432pubsrc, available under SDK\).  The
-        Unreal 226 Gold and Unreal Tournament renderer ABIs differ slightly, so
-        every difference is selected by the build-time define CIFDRV_ENGINE:
-
-                CIFDRV_ENGINE=1   Unreal 226 Gold   (DECLARE_CLASS 3-arg, Flush() )
-                CIFDRV_ENGINE=2   Unreal Tournament (DECLARE_CLASS 4-arg, Flush(UBOOL) )
-
-        The include strategy follows Epic's own OpenGLDrv: windows.h + Engine.h
-        (the Core+Engine umbrella) + UnRender.h.
-===============================================================================*/
-
-// Engine selection (also set per configuration in the project / build script).
+// Both engine builds implement UCIFRenderDevice, with different class
+// declarations and Flush signatures. Keep these macros in sync with the
+// response files and the default in the renderer host tests.
 #ifndef CIFDRV_ENGINE
 #define CIFDRV_ENGINE 2
 #endif
 
-#if !defined(CIFDRV_ENGINE_UREAL226) && !defined(CIFDRV_ENGINE_UT)
-        #if CIFDRV_ENGINE == 1
-                #define CIFDRV_ENGINE_UREAL226 1
-        #elif CIFDRV_ENGINE == 2
-                #define CIFDRV_ENGINE_UT 1
-        #else
-                #error CIFDRV_ENGINE must be 1 (Unreal 226) or 2 (Unreal Tournament)
-        #endif
+#if CIFDRV_ENGINE == 2
+#define CIFDRV_ENGINE_UT 1
+#elif CIFDRV_ENGINE != 1
+#error CIFDRV_ENGINE must be 1 (Unreal 226) or 2 (UT432)
 #endif
 
 // --- Windows + Unreal Engine 1 SDK (available under SDK\, see README.md) ---
@@ -79,57 +49,25 @@ class UCIFRenderDevice : public URenderDevice
 
 public:
         // --- Configuration ([CIFDrv.CIFRenderDevice] in the game .ini) ---
-        BITFIELD UseBilinear;         // 1 = bilinear mag (~2x fill cost); default 0
+        BITFIELD UseBilinear;         // Smooth magnified textures.
         BITFIELD UseMipmaps;          // register engine mip chains (default 1)
-        BITFIELD UsePrecache;         // precache textures on Flush (default 1)
+        BITFIELD UsePrecache;         // Allow UT432 to pre-load VQ textures.
         BITFIELD UseVSync;            // vblank-synced flip (default 1)
         BITFIELD UseDither;           // CIF dithering (default 1)
         BITFIELD UseLightmaps;        // per-vertex lightmap sampling (default 1)
-        // 2.3.4 VQ experiment switches - the black-world decision matrix.
-        BITFIELD NoVQ;                // 1 = never use .VQT textures; every
-                                      // texture goes through the machine-proven
-                                      // RGB1555 path (default 0).  THE decisive
-                                      // test: if the world renders with NoVQ=1,
-                                      // the VQ sampling path is the problem.
-        BITFIELD VQMips;              // 1 = register VQ textures with their
-                                      // full mip chain (the 2.3.3 experiment);
-                                      // default 0 = SINGLE-LEVEL VQ, the only
-                                      // VQ usage ATI ever shipped (Rproex4
-                                      // sample + Mandrill.vqt + Knight data
-                                      // files are all single-level, bMipMap
-                                      // FALSE)
-        BITFIELD VQTile;              // 2.3.12 default 0: linear index maps with
-                                      // eTexTiling=DEFAULT - the Rproex4 vqlib.cpp
-                                      // shape (the SDK sample that renders
-                                      // Mandrill.vqt on this machine).
-                                      // 1 = the Knight demo's ADDRESS-TILED
-                                      // recipe (kept as an experiment)
-        BITFIELD VQModulate;          // enable vertex colour modulation for VQ
-        INT      WorldLightFloor;     // percent of unlit texture retained on lit world surfaces
-        BITFIELD FlipZ;               // debug: invert depth range (default 0)
-        BITFIELD FlipY;               // debug: flip screen Y (default 0)
-        INT      MaxTextureCacheMB;   // local-VRAM texture arena MB (default 2;
-                                      // 0 = grow until DirectDraw refuses)
-        BITFIELD LogStats;            // 1 = one per-frame stats line in Unreal.log
-                                      // every LogStatsInterval frames (default 1)
-        INT      LogStatsInterval;    // frames between stats lines (default 64)
-        BITFIELD LogSpam;             // 1 = the per-texture NAME_Log request and
-                                      // staging lines return (default 0 - the
-                                      // frame stats line carries the counts)
-        BITFIELD VQPlace;             // 2.3.12 default 1 = the Rproex4 vqlib.cpp
-                                      // placement: per-level DDSCAPS_VIDEOMEMORY|
-                                      // DDSCAPS_TEXTURE 8bpp surfaces.
-                                      // 0 = the OFFSCREENPLAIN arena (the
-                                      // 2.3.5-2.3.11 placement)
-        BITFIELD MaskTexop;           // 2.3.13 default 1 = masked textures
-                                      // draw with the SDK texel operations
-                                      // (ALPHA_MASK on 1555, CHROMAKEY on
-                                      // VQ).  0 = C3D_ETEXOP_NONE for
-                                      // everything: the ZERO-REBUILD machine
-                                      // A/B for the texop paths the 2.2.5
-                                      // round admits were never probe-test-
-                                      // able (black menu, visible unmasked
-                                      // logo/cursor, points at the mask path)
+        BITFIELD NoVQ;                // Use the display-format fallback for every texture.
+        BITFIELD VQMips;              // Register a full VQ mip chain instead of one level.
+        BITFIELD VQTile;              // Tile eligible VQ index maps before registration.
+        BITFIELD VQModulate;          // Apply vertex colours to VQ textures.
+        INT      WorldLightFloor;     // Unlit colour retained on lit world surfaces (%).
+        BITFIELD FlipZ;
+        BITFIELD FlipY;
+        INT      MaxTextureCacheMB;   // Zero disables the soft budget.
+        BITFIELD LogStats;
+        INT      LogStatsInterval;
+        BITFIELD LogSpam;
+        BITFIELD VQPlace;             // Separate video surfaces with an arena fallback.
+        BITFIELD MaskTexop;           // Alpha mask for 1555 and chroma key for VQ.
 
         // --- Constructor (destructor is generated by DECLARE_CLASS) ---
         UCIFRenderDevice();
@@ -154,7 +92,7 @@ public:
                 new(GetClass(),TEXT("VQModulate"),        RF_Public)UBoolProperty( CPP_PROPERTY(VQModulate        ), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("LogStats"),          RF_Public)UBoolProperty( CPP_PROPERTY(LogStats          ), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("WorldLightFloor"), RF_Public)UIntProperty ( CPP_PROPERTY(WorldLightFloor ), TEXT("Options"), CPF_Config );
-        new(GetClass(),TEXT("MaxTextureCacheMB"), RF_Public)UIntProperty ( CPP_PROPERTY(MaxTextureCacheMB ), TEXT("Options"), CPF_Config );
+                new(GetClass(),TEXT("MaxTextureCacheMB"), RF_Public)UIntProperty ( CPP_PROPERTY(MaxTextureCacheMB ), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("LogStatsInterval"),  RF_Public)UIntProperty ( CPP_PROPERTY(LogStatsInterval  ), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("LogSpam"),           RF_Public)UBoolProperty( CPP_PROPERTY(LogSpam           ), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("VQPlace"),           RF_Public)UBoolProperty( CPP_PROPERTY(VQPlace           ), TEXT("Options"), CPF_Config );

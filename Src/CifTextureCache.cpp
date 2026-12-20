@@ -1,55 +1,8 @@
-/*===============================================================================
-        CifTextureCache.cpp - FTextureInfo -> CIF texture registry.
-
-        2.2.4: THE TEXTURE HEAP LIVES IN LOCAL VIDEO MEMORY.
-
-        Round GFX1 of CIFPROBE 2.3 machine-proved on the target box:
-
-          S9 tests 3/10/11/12/13 - every texture registered from SYSTEM
-          memory rendered garbage (constant wrong colors, texture content
-          independent).
-          S9 tests 14a/14b - the SAME checker written into a DirectDraw
-          video-memory surface and registered through its lpSurface sampled
-          PIXEL-EXACT, locked or unlocked.
-          S12 - 1500 system-memory textures (11.7 MB) registered: local AND
-          nonlocal free VRAM did not move by one byte, so ati3dcif.dll
-          4.10.1.2640 never copies host texture data into any texture
-          memory.  It stores the pointer as-is and the Rage Pro fetches
-          from wherever that pointer happens to land in its address space.
-
-        Consequence: the mip chain of every texture is converted into the
-        DISPLAY pixel format (5:5:5 or 5:6:5 - detected from the target
-        surface) and written into sub-allocated blocks of ONE local-VRAM
-        DirectDraw surface ("the arena"), then registered exactly the way
-        the proven SDK recipe registers a texture surface (lock, write,
-        unlock, TextureReg with the lpSurface-derived pointers - GFX1 test
-        14a).  All CIF palettes are gone: P8 expands to RGB at upload.
-
-        Layout inside one block: the mip levels sit back to back, tightly
-        packed (level i at LevelOffset[i], stride = level width * 2 bytes);
-        apvLevels[i] points into the arena surface at block + offset, which
-        is an ordinary video-memory address of exactly the class test 14a
-        proved fetchable.  One block per texture keeps LRU eviction whole-
-        texture and needs exactly one Lock/Unlock per upload.
-
-        The allocator is a first-fit free-range list with neighbor
-        coalescing.  Budget: the arena is created once at Init (ladder down
-        on DDERR_OUTOFVIDEOMEMORY); at run time a failed allocation evicts
-        the least-recently-used texture and retries.  Textures that were
-        drawn THIS frame are never evicted (the chip may still be sampling
-        them).
-===============================================================================*/
-
+// Texture registration, local video memory allocation and VQT decoding.
+// See RENDERING.md for driver constraints and the VQ on-disk format.
 #include <windows.h>
 
-// 2.3.3b: VC6's stock 1998 headers predate INVALID_FILE_ATTRIBUTES - the
-// constant first shipped in a later Platform SDK.  Define it here exactly
-// the way the modern SDK does.  The (DWORD) cast matters: an undeclared
-// identifier degenerates to type int, and GetFileAttributesA returns
-// DWORD, which is what produced the C4018 signed/unsigned mismatches at
-// the two "Attr != INVALID_FILE_ATTRIBUTES" comparisons in CifFindVQT.
-// With the constant typed DWORD both comparisons are unsigned/unsigned,
-// so the C2065 error and BOTH C4018 warnings are gone.  No logic change.
+// VC6 predates this Platform SDK constant.
 #ifndef INVALID_FILE_ATTRIBUTES
 #define INVALID_FILE_ATTRIBUTES ((DWORD)0xFFFFFFFF)
 #endif
@@ -235,8 +188,8 @@ C3D_BOOL FCifTextureCache::Init( INT InMaxCacheMB, INT InUseMipmaps, INT InNoVQ,
 
         // The texture arena.  Budget ladder: start at the configured size and
         // halve while DirectDraw refuses (a 4 MB board in exclusive fullscreen
-        // has roughly 2.2 MB left behind the flip chain + z buffer).  0 or a
-        // huge INI value just means "grow until DDraw refuses"; the floor is
+        // has roughly 2.2 MB left behind the flip chain + z buffer).  A zero
+        // limit starts at 2 MB without a soft eviction budget. The floor is
         // 256 KB so a nearly-full card still gets a small cache.
         DWORD Try = 2u * 1024u * 1024u;
         if( MaxCacheMB > 0 )
@@ -295,7 +248,7 @@ C3D_BOOL FCifTextureCache::Init( INT InMaxCacheMB, INT InUseMipmaps, INT InNoVQ,
                                 }
                                 else
                                 {
-                                        debugf( NAME_Init, TEXT("CIFDrv VQ: WARNING - no .VQT file visible in '%s' (run UVQConv 2.8 against the game tree)"), DirT );
+                                        debugf( NAME_Init, TEXT("CIFDrv VQ: WARNING - no .VQT file visible in '%s' (run UVQConv with the game root folder)"), DirT );
                                 }
                         }
                 }
@@ -1450,7 +1403,7 @@ C3D_BOOL FCifTextureCache::StageTextureVQ( FCifStaged* S, FTextureInfo* Info, C3
                 VQNoFile++;
                 static INT NoFileLogged = 0;
                 if( LogSpam && NoFileLogged++ < 16 )
-                        debugf( NAME_Log, TEXT("CIFDrv VQ: no .VQT file for '%s' (ANSI probe of the exe directory and the current directory; run UVQConv 2.8 against its package)"), Key );
+                        debugf( NAME_Log, TEXT("CIFDrv VQ: no .VQT file for '%s' (ANSI probe of the exe directory and the current directory; run UVQConv on the game root folder)"), Key );
                 RememberVQMiss( Key );
                 return 0;
         }
@@ -1847,7 +1800,7 @@ void FCifTextureCache::StageFree( FCifStaged* S )
         delete S;
 }
 
-// O(1)-ish scan for an already-queued request.  A texture whose arena
+// Scan for an already-queued request.  A texture whose arena
 // block does not fit must NOT be re-staged every frame (that would burn
 // CPU converting the same mip chain over and over); the queued copy keeps
 // retrying via ProcessStaged() instead.

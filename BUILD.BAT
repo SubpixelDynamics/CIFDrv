@@ -1,27 +1,10 @@
 @echo off
-rem ============================================================================
-rem  CIFDrv BUILD.BAT -- one-step VC6 command-line build, Windows 98 safe.
-rem
-rem  Design notes (why this script is shaped this way):
-rem   - Only three short variables are ever set.  Stuffing INCLUDE, LIB and
-rem     PATH with long values is what produced "Out of environment space"
-rem     on Windows 98; this script cannot overflow a normal session block.
-rem   - All compiler/linker flags and include paths live in the response
-rem     files cl226.rsp, clut.rsp, link226.rsp and linkut.rsp, so no batch
-rem     line comes anywhere near the Win98 command line length limit.
-rem   - The VC6 linker needs MSPDB60.DLL, which is NOT in VC98\Bin: it lives
-rem     in Visual Studio\Common\MSDev98\Bin.  This script finds it, copies
-rem     it into this folder for the duration of the build (the linker also
-rem     searches the current directory), and removes it again at the end.
-rem
-rem  If Visual Studio 6 is NOT in the standard place, edit the CIFVSDIR line
-rem  below to the folder that CONTAINS VC98, and run this batch again.
-rem  Nothing else in this package needs to be edited, moved or renamed.
-rem ============================================================================
-
+rem Build from the CIFDrv root. Keep command lines and the environment
+rem small for Windows 98. Set CIFVSDIR to the folder containing VC98.
+if "%OS%"=="Windows_NT" setlocal
 set CIFDONE=
-set CIFTEST=x
-if not "%CIFTEST%"=="x" goto envsmall
+set CIFSTAGE=start
+if not "%CIFSTAGE%"=="start" goto envsmall
 rem A caller can select a side-by-side toolchain before invoking BUILD.BAT.
 if "%CIFVSDIR%"=="" goto detectvc
 if exist "%CIFVSDIR%\VC98\Bin\CL.EXE" goto havevc
@@ -40,9 +23,7 @@ set CIFVSDIR=C:\Microsoft Visual Studio
 if exist "%CIFVSDIR%\VC98\Bin\CL.EXE" goto havevc
 echo.
 echo BUILD.BAT: cannot find CL.EXE in any VC98\Bin folder.
-echo Edit this file and change the CIFVSDIR line near the top to your
-echo Visual Studio 6 folder (the folder that contains VC98), then run
-echo this batch again.
+echo Set CIFVSDIR to the folder containing VC98 and try again.
 goto end
 
 :envsmall
@@ -76,19 +57,20 @@ rem --- Include paths go into a response file, not the environment.  The
 rem --- external DirectX 6 ddraw.h (SDK\DirectX) comes FIRST so DirectX 5+
 rem --- DirectDraw flags (DDSCL_FPUSETUP, DDFLIP_NOVSYNC) resolve from it;
 rem --- VC6's own stock ddraw.h predates DirectX 5 and is searched second.
+set CIFSTAGE=includes
 echo /I"SDK\DirectX">VCINC.RSP
 echo /I"%CIFVSDIR%\VC98\INCLUDE">>VCINC.RSP
 set LIB=%CIFVSDIR%\VC98\LIB
 
-rem --- stage MSPDB60.DLL for the linker (it searches the current dir too) ---
-if exist MSPDB60.DLL del MSPDB60.DLL
+rem Preserve an existing local DLL. Only remove a copy staged by this run.
+if exist MSPDB60.DLL goto ready
 set CIFMS=%CIFVSDIR%\Common\MSDev98\Bin\MSPDB60.DLL
 if not exist "%CIFMS%" set CIFMS=%CIFVSDIR%\VC98\Bin\MSPDB60.DLL
-if exist "%CIFMS%" copy "%CIFMS%" MSPDB60.DLL >nul
-if not exist MSPDB60.DLL echo NOTE: MSPDB60.DLL not found in the Visual Studio folders.
-if not exist MSPDB60.DLL echo If the linker reports it missing, copy it from
-if not exist MSPDB60.DLL echo Visual Studio\Common\MSDev98\Bin into this folder.
-
+if not exist "%CIFMS%" goto ready
+copy "%CIFMS%" MSPDB60.DLL >nul
+if errorlevel 1 goto end
+set CIFSTAGE=staged
+:ready
 if not exist Release226\nul mkdir Release226
 if not exist ReleaseUT\nul mkdir ReleaseUT
 
@@ -170,9 +152,10 @@ echo linker message printed above this line.  See README.md for build requiremen
 goto end
 
 :end
-if exist MSPDB60.DLL del MSPDB60.DLL
-if exist VCINC.RSP del VCINC.RSP
-set CIFTEST=
+if "%CIFSTAGE%"=="staged" if exist MSPDB60.DLL del MSPDB60.DLL
+if "%CIFSTAGE%"=="staged" set CIFSTAGE=includes
+if "%CIFSTAGE%"=="includes" if exist VCINC.RSP del VCINC.RSP
+set CIFSTAGE=
 set CIFVSDIR=
 set CIFMS=
 set LIB=
