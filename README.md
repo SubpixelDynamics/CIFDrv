@@ -27,9 +27,13 @@ The release includes `SHA256SUMS.txt` for checking the downloads.
    `CIFDrv.dll` and `CIFDrv.int` files.
 2. Extract `CIFDrv.dll` and `CIFDrv.int` into the game's `System` folder, beside
    `Unreal.exe` or `UnrealTournament.exe`. Leave `ATI3DCIF.DLL` in place.
-3. Open the configuration file and apply the settings for your game below.
+3. **On a 4 MB Rage Pro, use [UVQConv](https://github.com/SubpixelDynamics/UVQConv/releases/latest)
+   to compress the textures before starting the game.** Follow the
+   [VQ texture compression steps](#vq-texture-compression) for each game
+   you install, then return here.
+4. Open the configuration file and apply the settings for your game below.
    Update keys in their existing sections. Add a section only if it is missing.
-4. Save the file and start the game. Open the game console and enter
+5. Save the file and start the game. Open the game console and enter
    `CIFSTATS`. A line beginning with `CIFDrv: frame=` confirms the renderer is active.
 
 ### Unreal 225f, Unreal 226f and Unreal Gold 226
@@ -49,6 +53,7 @@ FullscreenViewportX=640
 FullscreenViewportY=480
 
 [CIFDrv.CIFRenderDevice]
+NoVQ=0
 MaxTextureCacheMB=2
 ```
 
@@ -69,9 +74,32 @@ FullscreenViewportX=400
 FullscreenViewportY=300
 
 [CIFDrv.CIFRenderDevice]
+NoVQ=0
 MaxTextureCacheMB=3
 UsePrecache=1
 ```
+
+## VQ texture compression
+
+**Required on a 4 MB Rage Pro for both Unreal and Unreal Tournament.**
+CIFDrv uses the original texture when a matching `.VQT` file is missing.
+Too many uncompressed textures can exhaust video memory and cause missing
+or flashing textures.
+
+1. On a modern Windows PC, download and extract [UVQConv](https://github.com/SubpixelDynamics/UVQConv/releases/latest).
+2. From the extracted folder, run the converter on a copy of the game.
+   Use the command for your game and adjust the path to the folder
+   that contains `System` and `Textures`.
+
+   ```bat
+   UVQCONV-WIN10.BAT "D:\Games\UnrealGold"
+   UVQCONV-WIN10.BAT "D:\Games\Unreal Tournament"
+   ```
+
+3. Check the conversion summary and review `System\UVQConv.log` for errors.
+4. Copy the generated `.VQT` files from that copy's `System` folder to the
+   matching game's `System` folder on the Windows 98 PC. Keep the original
+   texture packages.
 
 ## Optional blit presentation
 
@@ -93,23 +121,6 @@ Blitting can cause tearing and uses extra video memory bandwidth. Compare
 the same scene on your card before keeping it enabled. Set `UseBlitPresent=0`
 to restore the default.
 
-## Optional texture compression
-
-CIFDrv can load compressed `.VQT` textures to reduce video memory use.
-It uses the game's original textures when a converted texture is unavailable.
-
-1. On a modern Windows PC, download and extract [UVQConv](https://github.com/SubpixelDynamics/UVQConv/releases/latest).
-2. From the extracted folder, run the converter on a copy of the game.
-   Pass the folder that contains `System` and `Textures`.
-
-   ```bat
-   UVQCONV-WIN10.BAT "D:\Games\UnrealGold"
-   ```
-
-3. Copy the generated `.VQT` files from that copy's `System` folder to the
-   matching game's `System` folder on the Windows 98 PC. Keep the original
-   texture packages.
-
 ## Running in 86Box
 
 The [unofficial 86Box Unreal CIF build 52414745 for Windows x64](https://github.com/SubpixelDynamics/86Box/releases/tag/unreal-cif-build-52414745)
@@ -126,7 +137,7 @@ Change these settings under `[CIFDrv.CIFRenderDevice]` and restart the game.
 
 | Symptom | What to try |
 | --- | --- |
-| Textures appear black or flash | Set `NoVQ=1` to try the original textures. Set `NoVQ=0` to use converted textures again. |
+| Textures are missing, black or flashing | Check that `NoVQ=0` and the matching `.VQT` files are in the game's `System` folder. On a 4 MB card, keep VQ enabled and [check the conversion](#vq-texture-compression). |
 | UT stops while loading a map | Set `UsePrecache=0` to disable experimental texture precaching. UT may still display **PRECACHING**. See the [UT diagnostics](UT-Precache.txt) for log details. |
 | Dark areas look too bright | Set `WorldLightFloor=0` to remove the minimum brightness on lightmapped surfaces. The default is `35`. |
 | Volumetric fog affects performance | Set `VolumetricLighting=0` to disable the fog pass. |
