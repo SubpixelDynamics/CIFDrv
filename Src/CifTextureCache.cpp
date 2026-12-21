@@ -97,6 +97,10 @@ FCifTextureCache::FCifTextureCache()
 #if CIFDRV_ENGINE == 2
         appMemzero( &Warm, sizeof(Warm) );
 #endif
+        SpareTexels = NULL;
+        SpareBytes = 0;
+        LastFound = NULL;
+        PaletteValid=0;
         StagedHead = StagedTail = NULL;
         StagedCount = StagedBytes = InFrame = 0;
         VQTile = VQPlace = LogSpam = 0;
@@ -281,6 +285,10 @@ void FCifTextureCache::Exit()
         // 2.3.0: drop any staged (not yet registered) requests first.
         while( StagedHead )
                 StageFree( StagedHead );
+        PaletteValid=0;
+        if( SpareTexels ) appFree(SpareTexels);
+        SpareTexels = NULL;
+        SpareBytes = 0;
         FlushPending();
         UnregisterAll();
         if( Arena )
@@ -492,12 +500,14 @@ void FCifTextureCache::InsertHash( FCifTexture* Tex )
         INT B = CifHashOf( Tex->CacheID, HashSize );
         Tex->HashNext = HashBuckets[B];
         HashBuckets[B] = Tex;
+        LastFound = Tex;
 }
 
 void FCifTextureCache::UnlinkHash( FCifTexture* Tex )
 {
         if( !HashBuckets || !Tex )
                 return;
+        if( LastFound==Tex ) LastFound=NULL;
         FCifTexture** Link = &HashBuckets[ CifHashOf( Tex->CacheID, HashSize ) ];
         while( *Link && *Link != Tex )
                 Link = &(*Link)->HashNext;
@@ -510,9 +520,13 @@ FCifTexture* FCifTextureCache::Find( QWORD CacheID )
 {
         if( !HashBuckets )
                 return NULL;
+        if( LastFound && LastFound->CacheID==CacheID ) return LastFound;
         for( FCifTexture* T = HashBuckets[ CifHashOf( CacheID, HashSize ) ]; T; T = T->HashNext )
                 if( T->CacheID == CacheID )
+                {
+                        LastFound=T;
                         return T;
+                }
         return NULL;
 }
 
@@ -635,6 +649,7 @@ void FCifTextureCache::UnregisterTexture( FCifTexture* Tex )
 
 void FCifTextureCache::UnregisterAll()
 {
+        LastFound=NULL;
         INT i;
         for( i=0; i<NumTextures; i++ )
         {
@@ -732,10 +747,9 @@ static inline BYTE CifLog2Of( INT V )
 static inline BYTE CifScaleChannel( INT Value, INT Max )
 {
         // Normalize palette channels by the texture's MaxColor (OpenGLDrv style).
-        if( Max <= 0 )
-                Max = 255;
-        INT Scaled = (INT)appFloor( (FLOAT)Value * 255.0f / (FLOAT)Max );
-        return (BYTE) Clamp( Scaled, 0, 255 );
+        // Exact floor for byte inputs. Full-range palettes need no division.
+        if( Max <= 0 || Max == 255 ) return (BYTE)Value;
+        return Value >= Max ? 255 : (BYTE)((Value*255)/Max);
 }
 
 // 8-bit channel values -> one texel word in the DISPLAY format.  GFX1 proof:
@@ -882,6 +896,14 @@ static void CifConvertMipDisplay( FMipmapBase* Mip, const WORD* Pal16, INT Fmt,
         {
                 // Direct palette lookup; the palette carries the conversion
                 // (and, for masked 1555 textures, the alpha bits).
+                // VC6 emits one branch per group. Keep the tail for tiny mips.
+                for( ; i+3<N; i+=4 )
+                {
+                        Dst[i]   = Pal16[Data[i]];
+                        Dst[i+1] = Pal16[Data[i+1]];
+                        Dst[i+2] = Pal16[Data[i+2]];
+                        Dst[i+3] = Pal16[Data[i+3]];
+                }
                 for( ; i<N; i++ )
                         Dst[i] = Pal16[ Data[i] ];
         }
@@ -1531,6 +1553,11 @@ C3D_BOOL FCifTextureCache::StageTextureVQ( FCifStaged* S, FTextureInfo* Info, C3
         UTexture* Tex = Info->Texture;
         if( !Tex )
                 return 0;
+        // Ignore existing sidecars as well as new conversion exclusions.
+        // A font page belongs to a Font object even in Engine.u.
+        UObject* Owner = Tex->GetOuter();
+        if( Owner && appStricmp(Owner->GetClass()->GetName(),TEXT("Font"))==0 )
+                return 0;
         TCHAR Key[260];
         if( !CifBuildVQKey( Tex, Key, 260 ) )
         {
@@ -1792,8 +1819,7 @@ C3D_BOOL FCifTextureCache::StageTexture( FCifStaged* S, FTextureInfo* Info, C3D_
         // Palette normalization table (P8 only): scale by the texture's
         // MaxColor (OpenGLDrv style), then pack into the display format -
         // identical to the proven 2.2.4 recipe.
-        WORD Pal16[256];
-        BYTE KeyR=0, KeyG=0, KeyB=0;
+        WORD* Pal16=PackedPalette;
         if( Info->Format == TEXF_P8 )
         {
                 FColor* Src = Info->Palette;
@@ -1803,37 +1829,30 @@ C3D_BOOL FCifTextureCache::StageTexture( FCifStaged* S, FTextureInfo* Info, C3D_
                         return 0;
                 }
                 FColor MaxC(255,255,255,255);
-                if( Info->MaxColor )
-                        MaxC = *Info->MaxColor;
-                for( i=0; i<256; i++ )
+                if( Info->MaxColor ) MaxC=*Info->MaxColor;
+                DWORD Scale=MaxC.R | (MaxC.G<<8) | (MaxC.B<<16);
+                // Animated palettes can change in place. Compare their contents
+                // and normalisation, not just the address or texture ID.
+                if( !PaletteValid || PaletteScale!=Scale || memcmp(PaletteBytes,Src,sizeof(PaletteBytes)) )
                 {
-                        BYTE R = CifScaleChannel( Src[i].R, MaxC.R );
-                        BYTE G = CifScaleChannel( Src[i].G, MaxC.G );
-                        BYTE B = CifScaleChannel( Src[i].B, MaxC.B );
-                        Pal16[i] = CifPackDisplay( R, G, B, TexFormat );
-                        if( i == 0 ){ KeyR = R; KeyG = G; KeyB = B; }
+                        for( i=0; i<256; i++ )
+                        {
+                                BYTE R=CifScaleChannel(Src[i].R,MaxC.R);
+                                BYTE G=CifScaleChannel(Src[i].G,MaxC.G);
+                                BYTE B=CifScaleChannel(Src[i].B,MaxC.B);
+                                Pal16[i]=CifPackDisplay(R,G,B,TexFormat);
+                                if( i==0 )
+                                {
+                                        PaletteKey.r=R; PaletteKey.g=G; PaletteKey.b=B; PaletteKey.a=0;
+                                }
+                                else if( TexFormat==C3D_ETF_RGB1555 ) Pal16[i]|=0x8000;
+                        }
+                        appMemcpy(PaletteBytes,Src,sizeof(PaletteBytes));
+                        PaletteScale=Scale;
+                        PaletteValid=1;
                 }
-                // CacheID is shared by masked and opaque draws. Prepare the
-                // mask even when the first use is opaque. Only TEXOP enables it.
-                // On a 555 target the masked path uses the
-                // texel ALPHA BIT (C3D_ETEXOP_ALPHA_MASK) - entry 0 stays
-                // bit-0 (texel not drawn), every other entry gets bit 15
-                // set (texel drawn).
-                if( TexFormat == C3D_ETF_RGB1555 )
-                        for( i=1; i<256; i++ )
-                                Pal16[i] |= 0x8000;
-        }
-
-        // Chroma key for masked P8 textures (UE1 convention: palette entry 0
-        // = the transparent color) - the CONVERTED color, used on a 565
-        // target where no alpha bit exists.
-        if( Info->Format == TEXF_P8 )
-        {
-                S->ChromaKey.r = KeyR;
-                S->ChromaKey.g = KeyG;
-                S->ChromaKey.b = KeyB;
-                S->ChromaKey.a = 0;
-                S->bUseChroma  = 1;
+                S->ChromaKey=PaletteKey;
+                S->bUseChroma=1;
         }
         else
         {
@@ -1844,13 +1863,20 @@ C3D_BOOL FCifTextureCache::StageTexture( FCifStaged* S, FTextureInfo* Info, C3D_
         // Convert every level into ONE contiguous system-RAM buffer using the
         // SAME 32-byte-aligned per-level layout the arena block will get, so
         // registration is a single memcpy of the whole block.
-        S->Texels = (WORD*) appMalloc( NeedBytes, TEXT("CIFDrv_StagedTexels") );
+        if( SpareTexels && SpareBytes==NeedBytes )
+        {
+                S->Texels=SpareTexels;
+                SpareTexels=NULL;
+                SpareBytes=0;
+        }
+        else
+                S->Texels = (WORD*) appMalloc( NeedBytes, TEXT("CIFDrv_StagedTexels") );
         if( !S->Texels )
         {
                 RegisterFailures++;
                 return 0;
         }
-        appMemzero( S->Texels, NeedBytes );
+        // Conversion writes every texel. Clear only the alignment padding.
 
         DWORD  RunOff  = 0;
         INT    NumDone = 0;
@@ -1886,6 +1912,8 @@ C3D_BOOL FCifTextureCache::StageTexture( FCifStaged* S, FTextureInfo* Info, C3D_
                                             SW, SH, Dst, W, H, StepBits );
                 }
                 RunOff += (DWORD) LevelSize[i];
+                DWORD Pad=CifAlignUp(RunOff)-RunOff;
+                if( Pad ) appMemzero((BYTE*)S->Texels+RunOff,Pad);
                 NumDone++;
         }
         if( NumDone != RequiredLevels )
@@ -1902,6 +1930,15 @@ C3D_BOOL FCifTextureCache::StageTexture( FCifStaged* S, FTextureInfo* Info, C3D_
         S->MaxMapXSizeLg2  = (C3D_UINT32) MaxLg2X;
         S->MaxMapYSizeLg2  = (C3D_UINT32) MaxLg2Y;
         S->BlockBytes      = NeedBytes;
+        if( GCifProfile.Active )
+        {
+                GCifProfile.RgbBytes+=NeedBytes;
+                if( Info->bRealtime || Info->bRealtimeChanged || Info->bParametric )
+                {
+                        GCifProfile.DynamicBytes+=NeedBytes;
+                        if( Info->Format==TEXF_P8 ) GCifProfile.DynamicP8+=NeedBytes;
+                }
+        }
         S->RgbEqBytes      = NeedBytes;      // 2.3.10: RGB is its own equivalent
         S->bClampS         = (Info->UClamp > 0 && Info->UClamp < Info->USize) ? 1 : 0;
         S->bClampT         = (Info->VClamp > 0 && Info->VClamp < Info->VSize) ? 1 : 0;
@@ -1944,6 +1981,12 @@ void FCifTextureCache::StageFree( FCifStaged* S )
                         StagedTail = Prev;
                 StagedCount--;
                 StagedBytes -= S->BlockBytes + (S->bVQ ? 2048u : 0u);
+                if( !S->bVQ && S->Texels && S->BlockBytes<=256*1024 && !SpareTexels )
+                {
+                        SpareTexels=S->Texels;
+                        SpareBytes=S->BlockBytes;
+                        S->Texels=NULL;
+                }
         }
         delete S;
 }
@@ -1962,7 +2005,7 @@ FCifStaged* FCifTextureCache::FindStaged( QWORD CacheID )
 
 // Copy staged texels into the arena and register with CIF.  LEGAL ONLY
 // OUTSIDE the 3D rendering state - ProcessStaged() enforces that.
-C3D_BOOL FCifTextureCache::RegisterStaged( FCifStaged* S )
+C3D_BOOL FCifTextureCache::RegisterStaged( FCifStaged* S, FCifTexture* Replace )
 {
         guard(FCifTextureCache::RegisterStaged);
         FCifScope Timer(CZ_Register);
@@ -1982,12 +2025,35 @@ C3D_BOOL FCifTextureCache::RegisterStaged( FCifStaged* S )
                 RegisterFailures++;
                 return 0;
         }
-        EvictOld( (INT) S->BlockBytes );
-        if( (MaxCacheMB > 0 && TotalBytes + (INT)S->BlockBytes > MaxCacheMB * 1048576)
-            || (NumTextures >= MaxTextures && !EvictOne()) )
+        DWORD Off=CIF_VRAM_NONE;
+        if( Replace )
         {
-                RegisterFailures++;
-                return 0;
+                // ProcessStaged has ended rendering. Do not write even a single
+                // byte until the driver releases the old RGB registration.
+                if( InFrame || Replace->CacheID!=S->CacheID || Replace->bVQ || S->bVQ ||
+                    Replace->bTexPlaced || Replace->hTXPal || !Replace->hTX ||
+                    !Replace->BlockBytes || Replace->BlockBytes!=S->BlockBytes )
+                        return 0;
+                if( FCifApi::TextureUnreg(Replace->hTX)!=C3D_EC_OK )
+                {
+                        RegisterFailures++;
+                        return 0; // Leave old handle, lookup and budget intact for retry.
+                }
+                Replace->hTX=NULL;
+                Off=Replace->BlockOffset;
+                Replace->BlockBytes=0; // Transfer ownership to the ordinary upload path.
+                DestroyTexture(Replace);
+                if( GCifProfile.Active ) GCifProfile.ReusedBlocks++;
+        }
+        else
+        {
+                EvictOld( (INT) S->BlockBytes );
+                if( (MaxCacheMB > 0 && TotalBytes + (INT)S->BlockBytes > MaxCacheMB * 1048576)
+                    || (NumTextures >= MaxTextures && !EvictOne()) )
+                {
+                        RegisterFailures++;
+                        return 0;
+                }
         }
 
         // 2.3.10 VQ placement mode (VQPlace=1): the level pointers come
@@ -2000,7 +2066,6 @@ C3D_BOOL FCifTextureCache::RegisterStaged( FCifStaged* S )
         C3D_BOOL bPlaced = 0;
         LPDIRECTDRAWSURFACE PlacedSurf[cu32MAX_TMAP_LEV];
         void* PlacedPtr[cu32MAX_TMAP_LEV];
-        DWORD Off = 0;
         void* Locked = NULL;
         appMemzero( PlacedSurf, sizeof(PlacedSurf) );
         appMemzero( PlacedPtr, sizeof(PlacedPtr) );
@@ -2059,7 +2124,7 @@ C3D_BOOL FCifTextureCache::RegisterStaged( FCifStaged* S )
         {
         // Make room exactly like the proven recipe: budget rule first, then
         // LRU eviction until the block fits.
-        Off = Alloc( S->BlockBytes );
+        if( Off==CIF_VRAM_NONE ) Off = Alloc( S->BlockBytes );
         while( Off == CIF_VRAM_NONE && S->BlockBytes <= ArenaBytes && EvictOne(1) )
                 Off = Alloc( S->BlockBytes );
         if( Off == CIF_VRAM_NONE )
@@ -2175,7 +2240,11 @@ C3D_BOOL FCifTextureCache::RegisterStaged( FCifStaged* S )
                         Tmap.apvLevels[i] = NULL;
         }
 
-        C3D_EC reg = FCifApi::TextureReg( &Tmap, &Tex->hTX );
+        C3D_EC reg;
+        {
+                FCifScope RegTimer(CZ_Register,CC_Register);
+                reg=FCifApi::TextureReg( &Tmap, &Tex->hTX );
+        }
         if( reg != C3D_EC_OK || !Tex->hTX )
         {
                 // The refusal reason goes to Unreal.log (throttled) - an
@@ -2303,6 +2372,7 @@ void FCifTextureCache::ProcessStaged()
                         StageFree( S );
                         continue;
                 }
+                FCifTexture* Replace=NULL;
                 if( Live && S->bReplaceExisting )
                 {
                         // An ordinary realtime rebuild can discard its old registration.
@@ -2317,9 +2387,11 @@ void FCifTextureCache::ProcessStaged()
                                 UnlinkHash( Live );
                                 debugf(NAME_Log,TEXT("CIFDrv: retaining opaque VQ while registering masked RGB for %s"),Live->Name);
                         }
+                        else if( !Live->bVQ && !S->bVQ && Live->BlockBytes==S->BlockBytes )
+                                Replace=Live;
                         else DestroyTexture( Live );
                 }
-                if( !RegisterStaged( S ) )
+                if( !RegisterStaged( S, Replace ) )
                 {
 #if CIFDRV_ENGINE == 2
                         if( S->bVQ && !S->Codebook )

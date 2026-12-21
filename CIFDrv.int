@@ -29,6 +29,18 @@ Description=In UT432, upload matching VQ textures when space is available. Disab
 Caption=Use vsync
 Description=Wait for vertical blank when flipping. Some drivers ignore the off setting.
 
+[CIFDrv.CIFRenderDevice.UseQuadLists]
+Caption=Experimental quad lists
+Description=Submit tiles as four vertices per quad. Default off.
+
+[CIFDrv.CIFRenderDevice.UseDepthQuad]
+Caption=Experimental depth clear
+Description=Clear depth between scenes with a blended quad. Disable if you see colour or depth errors. Default off.
+
+[CIFDrv.CIFRenderDevice.EarlyColorClear]
+Caption=Start colour clear early
+Description=Start clearing the back buffer before recording geometry. Default off.
+
 [CIFDrv.CIFRenderDevice.UseBlitPresent]
 Caption=Copy frames to the screen
 Description=Use a DirectDraw blit instead of flipping. May cause tearing and use more video memory bandwidth. Default off.

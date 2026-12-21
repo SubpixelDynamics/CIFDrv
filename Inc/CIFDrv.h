@@ -60,6 +60,9 @@ public:
         BITFIELD UseBilinear;         // Smooth magnified textures.
         BITFIELD UseMipmaps;          // register engine mip chains (default 1)
         BITFIELD UsePrecache;         // Allow UT432 to pre-load VQ textures.
+        BITFIELD UseQuadLists;
+        BITFIELD UseDepthQuad;
+        BITFIELD EarlyColorClear;
         BITFIELD UseBlitPresent;      // copy back to primary (default 0)
         BITFIELD UseVSync;            // vblank-synced flip (default 1)
         BITFIELD UseDither;           // CIF dithering (default 1)
@@ -93,6 +96,9 @@ public:
                 new(GetClass(),TEXT("UseBilinear"),       RF_Public)UBoolProperty( CPP_PROPERTY(UseBilinear       ), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("UseMipmaps"),        RF_Public)UBoolProperty( CPP_PROPERTY(UseMipmaps        ), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("UsePrecache"),       RF_Public)UBoolProperty( CPP_PROPERTY(UsePrecache       ), TEXT("Options"), CPF_Config );
+                new(GetClass(),TEXT("UseQuadLists"),      RF_Public)UBoolProperty( CPP_PROPERTY(UseQuadLists      ), TEXT("Options"), CPF_Config );
+                new(GetClass(),TEXT("UseDepthQuad"),      RF_Public)UBoolProperty( CPP_PROPERTY(UseDepthQuad      ), TEXT("Options"), CPF_Config );
+                new(GetClass(),TEXT("EarlyColorClear"),   RF_Public)UBoolProperty( CPP_PROPERTY(EarlyColorClear   ), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("UseBlitPresent"),    RF_Public)UBoolProperty( CPP_PROPERTY(UseBlitPresent    ), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("UseVSync"),          RF_Public)UBoolProperty( CPP_PROPERTY(UseVSync          ), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("UseDither"),         RF_Public)UBoolProperty( CPP_PROPERTY(UseDither         ), TEXT("Options"), CPF_Config );
@@ -160,7 +166,8 @@ private:
         // --- Hardware bring-up ---
         C3D_BOOL InitHardware( INT NewX, INT NewY );
         void     ExitHardware();
-        UBOOL    BeginPass( UBOOL First, DWORD ClearPixel );
+        UBOOL    BeginPass( UBOOL First, DWORD ClearPixel, UBOOL ColorReady=0 );
+        UBOOL    TryDepthQuad();
         void     SubmitTriangles( C3D_EPRIM Prim, INT NumVerts, const C3D_VTCF* Buf );
         void     FlushBatch();
 
@@ -191,7 +198,7 @@ private:
                         appMemcpy(&Value,D,sizeof(Value));
                         return QueueCommand((INT)S,Value,NULL);
                 }
-                FCifScope Timer(CZ_State);
+                FCifScope Timer(CZ_State,S==C3D_ERS_TMAP_SELECT ? CC_Bind : CC_State);
                 C3D_EC Ec = FCifApi::ContextSetState( hRC, S, D );
                 if( Ec != C3D_EC_OK )
                 {
@@ -208,7 +215,7 @@ private:
         C3D_EC CifRenderStrip( C3D_VSTRIP V, C3D_UINT32 N )
         {
                 if( Recording ) return QueueCommand(-2,N,(const C3D_VTCF*)V);
-                FCifScope Timer(CZ_Prim);
+                FCifScope Timer(CZ_Prim,CC_Strip,N);
                 C3D_EC Ec = FCifApi::RenderPrimStrip( V, N );
                 if( Ec != C3D_EC_OK )
                 {
@@ -226,7 +233,7 @@ private:
         {
                 // FlushBatch constructs a contiguous vertex array in list order.
                 if( Recording ) return QueueCommand(-1,N,BatchVerts);
-                FCifScope Timer(CZ_Prim);
+                FCifScope Timer(CZ_Prim,N<=6 ? CC_Small : CC_Large,N);
                 C3D_EC Ec = FCifApi::RenderPrimList( V, N );
                 if( Ec != C3D_EC_OK )
                 {

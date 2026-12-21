@@ -25,6 +25,21 @@ static void CifReportCycles( DWORD Frame )
                 P.Average(CZ_Depth), P.Average(CZ_Setup),
                 P.Average(CZ_State), P.Average(CZ_Prim), P.Average(CZ_Begin),
                 P.Average(CZ_End), P.Average(CZ_Flip) );
+        static const TCHAR* Names[CC_Count] = { TEXT("small"), TEXT("large"), TEXT("strip"), TEXT("bind"), TEXT("state"), TEXT("end"), TEXT("register") };
+        for( INT i=0; i<CC_Count; i++ )
+        {
+                const FCifCallStats& D=P.Detail[i];
+                if( D.Calls )
+                        debugf( NAME_Log, TEXT("CIFDrv submit: through=%i kind=%s calls=%u verts=%u ticksPerFrame=%u peak=%u"),
+                                (INT)Frame,Names[i],D.Calls,D.Vertices,(unsigned)(D.Total/P.Frames),(unsigned)D.Peak );
+        }
+        debugf( NAME_Log, TEXT("CIFDrv batches: through=%i merged=%u rgbBytes=%u dynamicBytes=%u reusedBlocks=%u sharedPoints=%u skippedStates=%u depthQuads=%u nativeTiles=%u"), (INT)Frame,P.Merged,P.RgbBytes,P.DynamicBytes,P.ReusedBlocks,P.SharedPoints,P.SkippedStates,P.DepthQuads,P.NativeTiles );
+        debugf( NAME_Log, TEXT("CIFDrv workload: through=%i tileLists=%u tiles=%u tilePrimTicksPerFrame=%u emptyFog=%u dynamicP8Bytes=%u"),
+                (INT)Frame,P.TileLists,P.TileCount,(unsigned)(P.TilePrimTicks/P.Frames),P.EmptyFog,P.DynamicP8 );
+        debugf( NAME_Log, TEXT("CIFDrv gaps: through=%i lock=%u world=%u actors=%u tiles=%u other=%u"),
+                (INT)Frame,(unsigned)(P.Gaps[CZ_Outside]/P.Frames),(unsigned)(P.Gaps[CZ_World]/P.Frames),
+                (unsigned)(P.Gaps[CZ_Actors]/P.Frames),(unsigned)(P.Gaps[CZ_Tiles]/P.Frames),
+                (unsigned)((P.Cycles[CZ_Outside]-P.Gaps[CZ_Outside]-P.Gaps[CZ_World]-P.Gaps[CZ_Actors]-P.Gaps[CZ_Tiles])/P.Frames) );
         P.Clear();
 }
 
@@ -64,7 +79,7 @@ struct FCifFrame
         C3D_VTCF* Vertices;
         INT Count, Capacity, Used, Limit;
         DWORD ClearPixel;
-        UBOOL Failed;
+        UBOOL Failed, ColorReady;
 };
 static HMODULE   GCifDll        = NULL;
 static HANDLE    GCifLogFile    = NULL;
@@ -266,6 +281,9 @@ UCIFRenderDevice::UCIFRenderDevice()
         UseBilinear        = 0;
         UseMipmaps         = 1;
         UsePrecache        = 1;
+        EarlyColorClear    = 0;
+        UseQuadLists       = 0;
+        UseDepthQuad       = 0;
         UseBlitPresent     = 0;
         UseVSync           = 1;
         UseDither          = 1;
@@ -470,9 +488,9 @@ static INT CifClipScreenRect( const C3D_VTCF* In, INT NIn, const C3D_VTCF*& Out,
 // Depth for engine "z" parameters (DrawTile / Draw2D* pass view-space Z).
 // Same curve as the projected vertices, so z-buffered tiles/HUD sort
 // against the world exactly like Epic's D3DDrv (RHW = 1/Z).
-static FORCEINLINE FLOAT CifZmap( FLOAT ViewZ, UBOOL bFlipZ )
+static FORCEINLINE FLOAT CifZmap( FLOAT W, UBOOL bFlipZ )
 {
-        FLOAT Z = CifDepthFromW( 1.0f / Max( ViewZ, 0.0001f ) );
+        FLOAT Z = CifDepthFromW( W );
         if( Z < CifDepthMin )
                 CifDepthMin = Z;
         if( Z > CifDepthMax )
@@ -546,6 +564,17 @@ static void CifSampleLightmap( const FCifLightmap& Map, FLOAT U, FLOAT V, C3D_VT
         FLOAT X = Clamp( U*Map.Width-0.5f, 0.f, (FLOAT)Map.MaxX );
         FLOAT Y = Clamp( V*Map.Height-0.5f, 0.f, (FLOAT)Map.MaxY );
         INT X0 = (INT)appFloor(X), Y0 = (INT)appFloor(Y);
+        // Exact sample or a constant 1x1 map. No interpolation or
+        // neighbouring texel loads are needed for any channel.
+        if( !Map.Indexed && X==X0 && Y==Y0 )
+        {
+                const BYTE* P = Map.Data + 4*(Y0*Map.Pitch+X0);
+                Out->r=Min(255.f,P[2]*Map.Scale);
+                Out->g=Min(255.f,P[1]*Map.Scale);
+                Out->b=Min(255.f,P[0]*Map.Scale);
+                if( Fog ) Out->a=Min(255.f,P[3]*Map.Scale);
+                return;
+        }
         INT X1 = Min(X0+1,Map.MaxX);
         INT Row = Y0*Map.Pitch;
         INT Next = Y0 < Map.MaxY ? Row+Map.Pitch : Row;
@@ -646,13 +675,15 @@ void UCIFRenderDevice::SetFilter( C3D_ETEXFILTER Filter )
 
 void UCIFRenderDevice::SetBlend( C3D_EASRC Src, C3D_EADST Dst )
 {
-        if( (State.Valid & CIF_VALID_BLEND) && State.BlendSrc == Src && State.BlendDst == Dst ) return;
+        C3D_BOOL Change0 = !(State.Valid & CIF_VALID_BLEND) || State.BlendSrc != Src;
+        C3D_BOOL Change1 = !(State.Valid & CIF_VALID_BLEND) || State.BlendDst != Dst;
+        if( !Change0 && !Change1 ) return;
         FlushBatch();
         State.BlendSrc = Src;
         State.BlendDst = Dst;
         State.Valid &= ~CIF_VALID_BLEND;
-        C3D_EC Result0 = CifSetState( C3D_ERS_ALPHA_SRC, &Src );
-        C3D_EC Result1 = CifSetState( C3D_ERS_ALPHA_DST, &Dst );
+        C3D_EC Result0 = Change0 ? CifSetState( C3D_ERS_ALPHA_SRC, &Src ) : C3D_EC_OK;
+        C3D_EC Result1 = Change1 ? CifSetState( C3D_ERS_ALPHA_DST, &Dst ) : C3D_EC_OK;
         if( Result0 == C3D_EC_OK && Result1 == C3D_EC_OK )
                 State.Valid |= CIF_VALID_BLEND;
 }
@@ -694,13 +725,16 @@ void UCIFRenderDevice::SetTMapEnable( C3D_BOOL En, C3D_HTX Handle )
 {
         if( (State.Valid & CIF_VALID_TEXTURE) && State.TMapEnable == En && (!En || State.TMapHandle == Handle) ) return;
         FlushBatch();
-        if( !(State.Valid & CIF_VALID_TEXTURE) || State.TMapHandle != Handle )
-                StatTexSwitches++;
+        // Fog and untextured overlays can switch sampling off while the
+        // registration is pinned. Unlock still detaches it before uploads.
+        if( !En && (State.Valid & CIF_VALID_TEXTURE) ) Handle=State.TMapHandle;
+        C3D_BOOL ChangeHandle = !(State.Valid & CIF_VALID_TEXTURE) || State.TMapHandle != Handle;
+        if( ChangeHandle ) StatTexSwitches++;
         C3D_BOOL ChangeEnable = !(State.Valid & CIF_VALID_TEXTURE) || State.TMapEnable != En;
         State.TMapEnable = En;
         State.TMapHandle = Handle;
         State.Valid &= ~CIF_VALID_TEXTURE;
-        C3D_EC Result0 = CifSetState( C3D_ERS_TMAP_SELECT, &Handle );
+        C3D_EC Result0 = ChangeHandle ? CifSetState( C3D_ERS_TMAP_SELECT, &Handle ) : C3D_EC_OK;
         C3D_EC Result1 = ChangeEnable ? CifSetState( C3D_ERS_TMAP_EN, &En ) : C3D_EC_OK;
         if( Result0 == C3D_EC_OK && Result1 == C3D_EC_OK )
                 State.Valid |= CIF_VALID_TEXTURE;
@@ -714,13 +748,15 @@ void UCIFRenderDevice::SetZMode( C3D_EZCMP Cmp, C3D_EZMODE Mode )
                 return;
         if( FlipZ && Cmp == C3D_EZCMP_LEQUAL )
                 Cmp = C3D_EZCMP_GEQUAL;
-        if( (State.Valid & CIF_VALID_DEPTH) && State.ZCmp == Cmp && State.ZMode == Mode ) return;
+        C3D_BOOL Change0 = !(State.Valid & CIF_VALID_DEPTH) || State.ZCmp != Cmp;
+        C3D_BOOL Change1 = !(State.Valid & CIF_VALID_DEPTH) || State.ZMode != Mode;
+        if( !Change0 && !Change1 ) return;
         FlushBatch();
         State.ZCmp  = Cmp;
         State.ZMode = Mode;
         State.Valid &= ~CIF_VALID_DEPTH;
-        C3D_EC Result0 = CifSetState( C3D_ERS_Z_CMP_FNC, &Cmp );
-        C3D_EC Result1 = CifSetState( C3D_ERS_Z_MODE, &Mode );
+        C3D_EC Result0 = Change0 ? CifSetState( C3D_ERS_Z_CMP_FNC, &Cmp ) : C3D_EC_OK;
+        C3D_EC Result1 = Change1 ? CifSetState( C3D_ERS_Z_MODE, &Mode ) : C3D_EC_OK;
         if( Result0 == C3D_EC_OK && Result1 == C3D_EC_OK )
                 State.Valid |= CIF_VALID_DEPTH;
 }
@@ -1143,6 +1179,9 @@ UBOOL UCIFRenderDevice::SetRes( INT NewX, INT NewY, INT NewColorBytes, UBOOL Ful
         // releases the DirectDraw object first).
         TexCache.Exit();
         ExitHardware();
+        CifCfgBool( TEXT("EarlyColorClear"),  EarlyColorClear );
+        CifCfgBool( TEXT("UseQuadLists"),     UseQuadLists );
+        CifCfgBool( TEXT("UseDepthQuad"),     UseDepthQuad );
         CifCfgBool( TEXT("UseBlitPresent"),   UseBlitPresent );
         if( !InitHardware( NewX, NewY ) )
         {
@@ -1359,11 +1398,11 @@ UBOOL UCIFRenderDevice::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 // Outside the CIF render bracket, clear DirectDraw surfaces and bind their
 // actual addresses and pitches, as in Knight/VQ/normalmode.cpp. On a
 // mid-frame depth reset, preserve all color and resident texture handles.
-UBOOL UCIFRenderDevice::BeginPass( UBOOL First, DWORD ClearPixel )
+UBOOL UCIFRenderDevice::BeginPass( UBOOL First, DWORD ClearPixel, UBOOL ColorReady )
 {
         bFrameActive = bFrameDrawn = 0;
         FCifScope Timer(CZ_Setup);
-        if( First && !CIF_TIMED(CZ_Color, DDraw.ColorFill(ClearPixel)) )
+        if( First && !ColorReady && !CIF_TIMED(CZ_Color, DDraw.ColorFill(ClearPixel)) )
                 return 0;
         DWORD Pitch=0;
         void* pBack=CIF_TIMED(CZ_Back, DDraw.LockBack(Pitch));
@@ -1438,12 +1477,26 @@ UBOOL UCIFRenderDevice::BeginPass( UBOOL First, DWORD ClearPixel )
         return 1;
 }
 
-// Negative kinds are a list, a strip or a depth-only pass boundary.
+// Negative kinds are a list (-1), strip (-2), depth reset (-3) or tile list (-4).
 // Limits keep the byte calculations bounded on 32-bit Windows.
 C3D_EC UCIFRenderDevice::QueueCommand( INT Kind, DWORD Value, const C3D_VTCF* V )
 {
         FCifFrame& F=*Pending;
         if( F.Failed ) return C3D_EC_MEMALLOCFAIL;
+        if( Kind==-4 && (!V || Value!=4 || BatchMaxTris<2) ) goto failed;
+        // Only scalar draw states enter the queue. If the same state is
+        // overwritten before a draw, retain only the last write, in order.
+        if( Kind>=0 )
+        {
+                for( INT k=F.Count-1; k>=0 && F.Commands[k].Kind>=0; k-- )
+                        if( F.Commands[k].Kind==Kind )
+                        {
+                                for( INT j=k; j+1<F.Count; j++ ) F.Commands[j]=F.Commands[j+1];
+                                F.Count--;
+                                if( GCifProfile.Active ) GCifProfile.SkippedStates++;
+                                break;
+                        }
+        }
         if( F.Count==F.Capacity )
         {
                 INT Cap=F.Capacity ? 2*F.Capacity : 512;
@@ -1466,7 +1519,14 @@ C3D_EC UCIFRenderDevice::QueueCommand( INT Kind, DWORD Value, const C3D_VTCF* V 
                 }
                 appMemcpy(F.Vertices+F.Used,V,Value*sizeof(C3D_VTCF));
                 F.Used=Need;
+                if( Kind==-4 && F.Count && F.Commands[F.Count-1].Kind==-4 &&
+                    F.Commands[F.Count-1].Value+Value <= (DWORD)(BatchMaxTris/2)*4 )
+                {
+                        F.Commands[F.Count-1].Value+=Value;
+                        return C3D_EC_OK;
+                }
         }
+        if( Kind==-4 ) StatBatches++;
         F.Commands[F.Count].Kind=Kind;
         F.Commands[F.Count++].Value=Value;
         return C3D_EC_OK;
@@ -1478,13 +1538,43 @@ failed:
 }
 
 
+// Only used at a recorded depth boundary. The recorder invalidates every
+// draw state at this boundary, so the next draw restores its own settings.
+UBOOL UCIFRenderDevice::TryDepthQuad()
+{
+        DWORD Off=0, Src=C3D_EASRC_ZERO, Dst=C3D_EADST_ONE;
+        DWORD Mode=C3D_EZMODE_TESTON_WRITEZ, Cmp=C3D_EZCMP_ALWAYS;
+        DWORD Prim=C3D_EPRIM_TRI, Shade=C3D_ESH_SMOOTH, Op=C3D_ETEXOP_NONE;
+        if( CifSetState(C3D_ERS_TMAP_EN,&Off)!=C3D_EC_OK ||
+            CifSetState(C3D_ERS_TMAP_TEXOP,&Op)!=C3D_EC_OK ||
+            CifSetState(C3D_ERS_SHADE_MODE,&Shade)!=C3D_EC_OK ||
+            CifSetState(C3D_ERS_ALPHA_SRC,&Src)!=C3D_EC_OK ||
+            CifSetState(C3D_ERS_ALPHA_DST,&Dst)!=C3D_EC_OK ||
+            CifSetState(C3D_ERS_Z_CMP_FNC,&Cmp)!=C3D_EC_OK ||
+            CifSetState(C3D_ERS_Z_MODE,&Mode)!=C3D_EC_OK ||
+            CifSetState(C3D_ERS_PRIM_TYPE,&Prim)!=C3D_EC_OK ) return 0;
+
+        C3D_VTCF Q[4]={0};
+        Q[1].x=Q[2].x=(FLOAT)SizeX;
+        Q[2].y=Q[3].y=(FLOAT)SizeY;
+        for( INT i=0;i<4;i++ )
+        {
+                Q[i].z=FlipZ ? 0.f : CIF_Z_FAR;
+                Q[i].w=1.f;
+        }
+        void* P[6]={Q,Q+1,Q+2,Q,Q+2,Q+3};
+        if( CifRenderList(P,6)!=C3D_EC_OK ) return 0;
+        if( GCifProfile.Active ) GCifProfile.DepthQuads++;
+        return 1;
+}
+
 void UCIFRenderDevice::SubmitFrame()
 {
         Recording=0;
         bFrameActive=bFrameDrawn=0;
         FCifFrame& F=*Pending;
         
-        if( F.Failed || !BeginPass(1,F.ClearPixel) )
+        if( F.Failed || !BeginPass(1,F.ClearPixel,F.ColorReady) )
         {
                 if( (LockBackFails++ % 128)==0 )
                         debugf(NAME_Error,TEXT("CIFDrv: frame setup failed at %i"),(INT)FrameCounter);
@@ -1492,7 +1582,10 @@ void UCIFRenderDevice::SubmitFrame()
         }
         INT Offset=0;
         DWORD LastPrim=0xffffffffUL;
-        for( INT i=0;i<F.Count;i++ )
+        UBOOL Native=UseQuadLists;
+        // A final ClearZ with no more vertices has no consumer. The next
+        // frame clears depth before drawing, and Unlock detaches the texture.
+        for( INT i=0;i<F.Count && Offset<F.Used;i++ )
         {
                 FCifCommand& Op=F.Commands[i];
                 DWORD N=Op.Value;
@@ -1509,6 +1602,11 @@ void UCIFRenderDevice::SubmitFrame()
                 else if( Op.Kind==-3 )
                 {
                         if( !bHasZBuffer ) continue;
+                        if( UseDepthQuad && TryDepthQuad() )
+                        {
+                                LastPrim=C3D_EPRIM_TRI;
+                                continue;
+                        }
                         bFrameActive=bFrameDrawn=0;
                         if( CIF_TIMED(CZ_End, FCifApi::RenderEnd())!=C3D_EC_OK ){ StatCifErrs++; return; }
                         LastPrim=0xffffffffUL;
@@ -1517,8 +1615,66 @@ void UCIFRenderDevice::SubmitFrame()
                 else
                 {
                         C3D_VTCF* V=F.Vertices+Offset;
-                        if( Op.Kind==-1 )
+                        if( Op.Kind==-4 )
                         {
+                                FCifTicks Before=GCifProfile.Active ? GCifProfile.Cycles[CZ_Prim] : 0;
+                                // The triangle fallback indexes the same four corners in
+                                // the same order as the original fan, without copying them.
+                                DWORD Prim=C3D_EPRIM_QUAD;
+                                if( Native && LastPrim!=Prim )
+                                {
+                                        Native=CifSetState(C3D_ERS_PRIM_TYPE,&Prim)==C3D_EC_OK;
+                                        LastPrim=Native ? Prim : 0xffffffffUL;
+                                }
+                                if( Native )
+                                {
+                                        for( DWORD q=0;q<N;q++ ) BatchPtrs[q]=V+q;
+                                        if( CifRenderList(BatchPtrs,N)==C3D_EC_OK )
+                                        {
+                                                if( GCifProfile.Active ) GCifProfile.NativeTiles+=N/4;
+                                        }
+                                        else Native=0;
+                                }
+                                if( !Native )
+                                {
+                                        Prim=C3D_EPRIM_TRI;
+                                        if( LastPrim!=Prim && CifSetState(C3D_ERS_PRIM_TYPE,&Prim)!=C3D_EC_OK )
+                                        {
+                                                bFrameDrawn=0;
+                                                return;
+                                        }
+                                        LastPrim=Prim;
+                                        DWORD Count=0;
+                                        for( DWORD t=0;t<N;t+=4 )
+                                        {
+                                                BatchPtrs[Count++]=V+t; BatchPtrs[Count++]=V+t+1;
+                                                BatchPtrs[Count++]=V+t+2; BatchPtrs[Count++]=V+t;
+                                                BatchPtrs[Count++]=V+t+2; BatchPtrs[Count++]=V+t+3;
+                                        }
+                                        CifRenderList(BatchPtrs,Count);
+                                }
+                                // Count only driver submission time, including any failed
+                                // native attempt. Do not add another timestamp read per list.
+                                if( GCifProfile.Active && GCifProfile.Cycles[CZ_Prim]>=Before )
+                                {
+                                        GCifProfile.TilePrimTicks+=GCifProfile.Cycles[CZ_Prim]-Before;
+                                        GCifProfile.TileLists++;
+                                        GCifProfile.TileCount+=N/4;
+                                }
+                        }
+                        else if( Op.Kind==-1 )
+                        {
+                                // Only combine adjacent triangle lists with the same primitive
+                                // selection. Any other state, strip or depth boundary stops us.
+                                while( LastPrim==C3D_EPRIM_TRI && i+2<F.Count &&
+                                       F.Commands[i+1].Kind==C3D_ERS_PRIM_TYPE &&
+                                       F.Commands[i+1].Value==LastPrim && F.Commands[i+2].Kind==-1 &&
+                                       N+F.Commands[i+2].Value <= (DWORD)BatchMaxTris*3 )
+                                {
+                                        if( GCifProfile.Active ) GCifProfile.Merged++;
+                                        N+=F.Commands[i+2].Value;
+                                        i+=2;
+                                }
                                 for( DWORD j=0;j<N;j++ ) BatchPtrs[j]=V+j;
                                 CifRenderList(BatchPtrs,N);
                         }
@@ -1589,6 +1745,9 @@ void UCIFRenderDevice::Lock( FPlane InFlashScale, FPlane InFlashFog, FPlane Scre
         Pending->ClearPixel=CifClearPixel(ScreenClear,DDraw.GetDrawPixelFormat());
         TexCache.SetInFrame(0);
         TexCache.ProcessStaged();
+        // Give DirectDraw the recording interval to finish the fill. If
+        // the request fails, BeginPass retries after recording as usual.
+        Pending->ColorReady=EarlyColorClear && CIF_TIMED(CZ_Color, DDraw.ColorFill(Pending->ClearPixel));
         TexCache.SetInFrame(1);
         State.Valid=0;
         ZClearSerial=SubmitSerial;
@@ -1874,7 +2033,7 @@ void UCIFRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surf
                 && (Surface.PolyFlags & (PF_Translucent|PF_Modulated|PF_Highlighted))
                 ? Surface.Texture->MaxColor : NULL;
         FTextureInfo* Fog = SupportsFogMaps ? Surface.FogMap : NULL;
-        FTextureInfo* LM = (UseLightmaps && !(Surface.PolyFlags & PF_Unlit)
+        FTextureInfo* LM = (UseLightmaps && WorldLightFloor<100 && !(Surface.PolyFlags & PF_Unlit)
                 && (!Tex->bVQ || VQModulate)) ? Surface.LightMap : NULL;
         FCifLightmap FogMap;
         FLOAT FogUPan=0, FogVPan=0;
@@ -1886,22 +2045,24 @@ void UCIFRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surf
                 FogUPan = Fog->Pan.X - 0.5f * Fog->UScale;
                 FogVPan = Fog->Pan.Y - 0.5f * Fog->VScale;
         }
+        // Shared engine points have identical lighting and texture coordinates
+        // only within one facet. Never cache a generated near-plane intersection.
+        const void* Keys[32];
+        static C3D_VTCF Shared[32];
+        static FLOAT SharedU[32], SharedV[32];
+        const UBOOL Multi = Facet.Polys && Facet.Polys->Next;
+        if( Multi ) appMemzero(Keys,sizeof(Keys));
         // Keep all base polygons ahead of the fog overlay for correct blending.
         for( INT Pass=0; Pass<(Fog?2:1); Pass++ )
         {
                 FCifScope PassTimer(Pass ? CZ_Fog : CZ_World);
                 INT FogOffset=0;
+                UBOOL FogStarted=0;
                 FCifLightmap Map;
                 if( Pass )
                 {
                         LM=Fog;
                         Map=FogMap;
-                        SetTMapEnable(0,NULL);
-                        SetTexOp(C3D_ETEXOP_NONE);
-                        SetTMapLight(C3D_ETL_NONE);
-                        SetBlend(C3D_EASRC_ONE,C3D_EADST_INVSRCALPHA);
-                        SetZMode((Surface.PolyFlags & PF_Masked) ? C3D_EZCMP_EQUAL : C3D_EZCMP_LEQUAL,C3D_EZMODE_TESTON);
-                        StatFogMaps++;
                 }
                 else if( LM && (!LM->USize || !LM->VSize || !LM->UScale || !LM->VScale
                         || !CifPrepareLightmap(LM,Map)) )
@@ -1951,43 +2112,73 @@ void UCIFRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surf
                         }
                         if( !NV )
                         {
-                                // Build the working vertex list from camera-space points.
-                                INT NeedsClip = 0;
-                                for( i=0; i<Poly->NumPts; i++ )
-                                {
-                                        const FVector& W = Poly->Pts[i]->Point;
-                                        // FSavedPoly contains FTransform points already in camera space.
-                                        if( !(W.Z >= CIF_NEAR_CLIP) ) NeedsClip = 1;
-                                        Src[i].View = W;
-                                        const FLOAT MapU = (Facet.MapCoords.XAxis | W) - UDot;
-                                        Src[i].U  = MapU - UPan;
-                                        Src[i].LU = LM ? MapU - LUPan : 0.f;
-                                        const FLOAT MapV = (Facet.MapCoords.YAxis | W) - VDot;
-                                        Src[i].V  = MapV - VPan;
-                                        Src[i].LV = LM ? MapV - LVPan : 0.f;
-                                        if( Save )
-                                        {
-                                                Save[i].U = MapU - FogUPan;
-                                                Save[i].V = MapV - FogVPan;
-                                        }
-                                }
-
-                                // Project the original ring directly unless it crosses the near plane.
+                                // Only materialise the source ring for near-plane clipping.
+                                for( i=0; i<N; i++ )
+                                        if( !(Poly->Pts[i]->Point.Z >= CIF_NEAR_CLIP) ) break;
+                                const UBOOL NeedsClip = i<N;
                                 if( NeedsClip )
                                 {
                                         Save = NULL;
+                                        for( i=0; i<N; i++ )
+                                        {
+                                                const FVector& W = Poly->Pts[i]->Point;
+                                                Src[i].View = W;
+                                                const FLOAT U = (Facet.MapCoords.XAxis | W) - UDot;
+                                                const FLOAT VCoord = (Facet.MapCoords.YAxis | W) - VDot;
+                                                Src[i].U = U - UPan; Src[i].V = VCoord - VPan;
+                                                Src[i].LU = LM ? U - LUPan : 0.f;
+                                                Src[i].LV = LM ? VCoord - LVPan : 0.f;
+                                        }
                                         N = CifClipNearCpx( Src, N, NearScratch );
                                         if( N < 3 )
                                                 continue;
                                         Clipped = NearScratch;
                                 }
+                                const UBOOL Share = Multi && !Pass && !NeedsClip;
                                 for( i=0; i<N && NV<CIF_MAX_VERTS-2; i++ )
                                 {
-                                        FCifProj P = CifProjectVert( Frame, Clipped[i].View, FlipZ, FlipY );
                                         C3D_VTCF* V = &Verts[NV++];
+                                        DWORD Slot=0;
+                                        if( Share )
+                                        {
+                                                DWORD Key=(DWORD)Poly->Pts[i];
+                                                Slot=((Key >> 2) + (Key >> 7)) & 31;
+                                                if( Keys[Slot]==Poly->Pts[i] )
+                                                {
+                                                        *V=Shared[Slot];
+                                                        if( Save )
+                                                        {
+                                                                Save[i].P.X=V->x; Save[i].P.Y=V->y;
+                                                                Save[i].P.Z=V->z; Save[i].P.W=V->w;
+                                                                Save[i].S=V->s; Save[i].T=V->t;
+                                                                Save[i].U=SharedU[Slot]; Save[i].V=SharedV[Slot];
+                                                        }
+                                                        if( GCifProfile.Active ) GCifProfile.SharedPoints++;
+                                                        continue;
+                                                }
+                                        }
+                                        const FVector& W = NeedsClip ? Clipped[i].View : Poly->Pts[i]->Point;
+                                        FLOAT U, T, LU=0.f, LV=0.f;
+                                        if( NeedsClip )
+                                        {
+                                                U=Clipped[i].U; T=Clipped[i].V;
+                                                LU=Clipped[i].LU; LV=Clipped[i].LV;
+                                        }
+                                        else
+                                        {
+                                                const FLOAT MapU = (Facet.MapCoords.XAxis | W) - UDot;
+                                                const FLOAT MapV = (Facet.MapCoords.YAxis | W) - VDot;
+                                                U=MapU-UPan; T=MapV-VPan;
+                                                if( LM ){ LU=MapU-LUPan; LV=MapV-LVPan; }
+                                                if( Save )
+                                                {
+                                                        Save[i].U=MapU-FogUPan; Save[i].V=MapV-FogVPan;
+                                                }
+                                        }
+                                        FCifProj P = CifProjectVert( Frame, W, FlipZ, FlipY );
                                         V->x = P.X;  V->y = P.Y;  V->z = P.Z;  V->w = P.W;
-                                        V->s = Clipped[i].U * UMult * P.W;
-                                        V->t = Clipped[i].V * VMult * P.W;
+                                        V->s = U * UMult * P.W;
+                                        V->t = T * VMult * P.W;
                                         if( Save )
                                         {
                                                 Save[i].P = P;
@@ -1996,7 +2187,7 @@ void UCIFRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surf
                                         }
                                         if( LM )
                                         {
-                                                CifSampleLightmap( Map, Clipped[i].LU * LUMult, Clipped[i].LV * LVMult, V, Pass );
+                                                CifSampleLightmap( Map, LU * LUMult, LV * LVMult, V, Pass );
                                                 // Blend toward unlit white before clipping. Keep full light unchanged.
                                                 if( !Pass && WorldLightFloor )
                                                 {
@@ -2016,6 +2207,14 @@ void UCIFRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surf
                                                         if(Norm->B) V->b *= Norm->B*(1.f/255.f);
                                                 }
                                                 V->a = (Surface.PolyFlags & PF_Translucent) ? 128.0f : 255.0f;
+                                                // An oversized ring can miss the fog buffer before a
+                                                // smaller one fits. Never cache incomplete fog coordinates.
+                                                if( Share && (!Fog || Save) )
+                                                {
+                                                        Keys[Slot]=Poly->Pts[i];
+                                                        Shared[Slot]=*V;
+                                                        if( Save ){ SharedU[Slot]=Save[i].U; SharedV[Slot]=Save[i].V; }
+                                                }
                                         }
                                 }
                                 if( Save ) FogReusable[Start] = 1;
@@ -2035,14 +2234,33 @@ void UCIFRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surf
                                         (FLOAT) Frame->XB, (FLOAT) Frame->YB,
                                         (FLOAT)( Frame->XB + Frame->X ),
                                         (FLOAT)( Frame->YB + Frame->Y ) );
-                        if( NC >= 3 )
-        {
-                                // Convex ring -> triangle fan: each triangle exactly
-                                // once, all as 3-vertex TRI entries in the batch
-                                // (GFX5 FSV1b: never a QUAD, never a long strip on a
-                                // QUAD's decomposition).
-                                SubmitTriangles( C3D_EPRIM_TRI, NC, ScreenClipped );
-        }
+                        if( NC < 3 ) continue;
+                        if( Pass )
+                        {
+                                // ONE, INVSRCALPHA with depth writes disabled is a
+                                // no-op only when every visible RGBA component is zero.
+                                for( i=0; i<NC; i++ )
+                                {
+                                        const C3D_VTCF& F=ScreenClipped[i];
+                                        if( F.a!=0.f || F.r!=0.f || F.g!=0.f || F.b!=0.f ) break;
+                                }
+                                if( i==NC )
+                                {
+                                        if( GCifProfile.Active ) GCifProfile.EmptyFog++;
+                                        continue;
+                                }
+                                if( !FogStarted )
+                                {
+                                        FogStarted=1;
+                                        SetTMapEnable(0,NULL);
+                                        SetTexOp(C3D_ETEXOP_NONE);
+                                        SetTMapLight(C3D_ETL_NONE);
+                                        SetBlend(C3D_EASRC_ONE,C3D_EADST_INVSRCALPHA);
+                                        SetZMode((Surface.PolyFlags & PF_Masked) ? C3D_EZCMP_EQUAL : C3D_EZCMP_LEQUAL,C3D_EZMODE_TESTON);
+                                        StatFogMaps++;
+                                }
+                        }
+                        SubmitTriangles( C3D_EPRIM_TRI, NC, ScreenClipped );
 
                         // UnrealEd selection highlight (OpenGLDrv parity).
                         if( !Pass && (Surface.PolyFlags & PF_Selected) && GIsEditor )
@@ -2051,22 +2269,17 @@ void UCIFRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surf
                                 SetTMapLight( C3D_ETL_NONE );
                                 SetBlend( C3D_EASRC_ONE, C3D_EADST_INVSRCALPHA );
                                 SetZMode( C3D_EZCMP_LEQUAL, C3D_EZMODE_TESTON );  // 2.2.3: pass on equal z like Epic's overlay passes
-                                // 2.2.5: sized for the near-clip output bound (a
-                                // 128-vertex ring can grow by one vertex per clip).
+                                // Reuse the already clipped screen ring. The first
+                                // submission has copied the base vertices.
                                 C3D_VTCF HL[CIF_CLIP_MAX];
-                                for( i=0; i<N; i++ )
+                                for( i=0; i<NC; i++ )
                                 {
-                                        FCifProj P = CifProjectVert( Frame, Clipped[i].View, FlipZ, FlipY );
-                                        HL[i].x=P.X; HL[i].y=P.Y; HL[i].z=P.Z; HL[i].w=P.W;
-                                        HL[i].s=0;   HL[i].t=0;
-                                        HL[i].r=0;   HL[i].g=0;   HL[i].b=128;  HL[i].a=128;
+                                        const C3D_VTCF& B=ScreenClipped[i];
+                                        HL[i].x=B.x; HL[i].y=B.y; HL[i].z=B.z; HL[i].w=B.w;
+                                        HL[i].s=0; HL[i].t=0;
+                                        HL[i].r=0; HL[i].g=0; HL[i].b=128; HL[i].a=128;
                                 }
-                                INT NH = CifClipScreenRect( HL, N, ScreenClipped,
-                                                (FLOAT) Frame->XB, (FLOAT) Frame->YB,
-                                                (FLOAT)( Frame->XB + Frame->X ),
-                                                (FLOAT)( Frame->YB + Frame->Y ) );
-                                if( NH >= 3 )
-                                        SubmitTriangles( C3D_EPRIM_TRI, NH, ScreenClipped );
+                                SubmitTriangles( C3D_EPRIM_TRI, NC, HL );
                         }
                 }
         }
@@ -2156,15 +2369,8 @@ void UCIFRenderDevice::DrawGouraudPolygon( FSceneNode* Frame, FTextureInfo& Info
                 FCifProj Pr = CifProjectVert( Frame, P->Point, FlipZ, FlipY );
                 C3D_VTCF* V = &Verts[NV++];
                 V->x = Pr.X;  V->y = Pr.Y;  V->z = Pr.Z;  V->w = Pr.W;
-                if( Tex )
-                {
-                        V->s = P->U * UMult * Pr.W;
-                        V->t = P->V * VMult * Pr.W;
-                }
-                else
-                {
-                        V->s = 0;  V->t = 0;
-                }
+                V->s = P->U * UMult * Pr.W;
+                V->t = P->V * VMult * Pr.W;
                 V->r = Clamp( P->Light.X, 0.f, 1.f ) * 255.0f;
                 V->g = Clamp( P->Light.Y, 0.f, 1.f ) * 255.0f;
                 V->b = Clamp( P->Light.Z, 0.f, 1.f ) * 255.0f;
@@ -2220,9 +2426,9 @@ void UCIFRenderDevice::DrawGouraudPolygon( FSceneNode* Frame, FTextureInfo& Info
                         FTransTexture* P = Pts[i];
                         if( P->Point.Z < CIF_NEAR_CLIP )
                                 continue;
-                        FCifProj Pr = CifProjectVert( Frame, P->Point, FlipZ, FlipY );
+                        // The base pass used the same near-clipped ring. Screen
+                        // clipping writes separate scratch and leaves Verts intact.
                         C3D_VTCF* V = &Verts[NF++];
-                        V->x = Pr.X;  V->y = Pr.Y;  V->z = Pr.Z;  V->w = Pr.W;
                         V->s = 0;  V->t = 0;
                         V->r = Clamp( P->Fog.X, 0.f, 1.f ) * 255.0f;
                         V->g = Clamp( P->Fog.Y, 0.f, 1.f ) * 255.0f;
@@ -2267,12 +2473,19 @@ void UCIFRenderDevice::DrawTile( FSceneNode* Frame, FTextureInfo& Info, FLOAT X,
         FLOAT CY0 = Max( Y, FYMin ), CY1 = Min( Y + YL, FYMax );
         if( CX1 <= CX0 || CY1 <= CY0 )
                 return;
-        FLOAT USpan = UL / XL;
-        FLOAT VSpan = VL / YL;
-        FLOAT CU  = U + (CX0 - X) * USpan;
-        FLOAT CV  = V + (CY0 - Y) * VSpan;
-        FLOAT CUL = (CX1 - CX0) * USpan;
-        FLOAT CVL = (CY1 - CY0) * VSpan;
+        FLOAT CU=U, CV=V, CUL=UL, CVL=VL;
+        if( CX0!=X || X+XL>FXMax )
+        {
+                FLOAT USpan=UL/XL;
+                CU+=(CX0-X)*USpan;
+                CUL=(CX1-CX0)*USpan;
+        }
+        if( CY0!=Y || Y+YL>FYMax )
+        {
+                FLOAT VSpan=VL/YL;
+                CV+=(CY0-Y)*VSpan;
+                CVL=(CY1-CY0)*VSpan;
+        }
 
         FCifTexture* Tex = AcquireTexture( &Info, (PolyFlags & PF_Masked) ? 1 : 0 );
         if( !Tex )
@@ -2284,31 +2497,31 @@ void UCIFRenderDevice::DrawTile( FSceneNode* Frame, FTextureInfo& Info, FLOAT X,
 
         FLOAT UMult = 1.0f / (Info.UScale * Info.USize);
         FLOAT VMult = 1.0f / (Info.VScale * Info.VSize);
-        FLOAT ZC = CifZmap( Z, FlipZ );
         FLOAT W  = 1.0f / Z;
+        FLOAT ZC = CifZmap( W, FlipZ );
         FLOAT Ox = (FLOAT) Frame->XB;
         FLOAT Oy = (FLOAT) Frame->YB;
 
         C3D_VTCF Q[4];
-        appMemzero( Q, sizeof(Q) );
-        // Screen corners: (X,Y) (X+XL,Y) (X+XL,Y+YL) (X,Y+YL); texcoords U..U+UL.
-        Q[0].x = CX0    + Ox;  Q[0].y = CY0    + Oy;
-        Q[1].x = CX1 + Ox;     Q[1].y = CY0    + Oy;
-        Q[2].x = CX1 + Ox;     Q[2].y = CY1 + Oy;
-        Q[3].x = CX0    + Ox;  Q[3].y = CY1 + Oy;
-        Q[0].s = CU     * UMult * W;  Q[0].t = CV     * VMult * W;
-        Q[1].s = (CU+CUL) * UMult * W; Q[1].t = CV     * VMult * W;
-        Q[2].s = (CU+CUL) * UMult * W; Q[2].t = (CV+CVL) * VMult * W;
-        Q[3].s = CU     * UMult * W;  Q[3].t = (CV+CVL) * VMult * W;
+        const FLOAT R=Clamp(Color.X,0.f,1.f)*255.f;
+        const FLOAT G=Clamp(Color.Y,0.f,1.f)*255.f;
+        const FLOAT B=Clamp(Color.Z,0.f,1.f)*255.f;
+        Q[0].x=Q[3].x=CX0+Ox; Q[1].x=Q[2].x=CX1+Ox;
+        Q[0].y=Q[1].y=CY0+Oy; Q[2].y=Q[3].y=CY1+Oy;
+        Q[0].s=Q[3].s=CU*UMult*W; Q[1].s=Q[2].s=(CU+CUL)*UMult*W;
+        Q[0].t=Q[1].t=CV*VMult*W; Q[2].t=Q[3].t=(CV+CVL)*VMult*W;
         for( INT i=0; i<4; i++ )
         {
-                Q[i].z = ZC;  Q[i].w = W;
-                Q[i].r = Clamp( Color.X, 0.f, 1.f ) * 255.0f;
-                Q[i].g = Clamp( Color.Y, 0.f, 1.f ) * 255.0f;
-                Q[i].b = Clamp( Color.Z, 0.f, 1.f ) * 255.0f;
-                Q[i].a = 255.0f;
+                Q[i].z=ZC; Q[i].w=W;
+                Q[i].r=R; Q[i].g=G; Q[i].b=B; Q[i].a=255.f;
         }
-        SubmitTriangles( C3D_EPRIM_QUAD, 4, Q );
+        if( Recording && BatchPtrs && BatchMaxTris>=2 )
+        {
+                FlushBatch();
+                SubmitSerial++;
+                QueueCommand(-4,4,Q);
+        }
+        else SubmitTriangles( C3D_EPRIM_QUAD, 4, Q );
         unguard;
 }
 

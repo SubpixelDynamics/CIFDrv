@@ -123,7 +123,7 @@ struct UCIFRenderDevice {
  void DrawComplexSurface(FSceneNode*,FSurfaceInfo&,FSurfaceFacet&);
  void ClearZ(FSceneNode*);
  void ResetBatchState();
- UBOOL BeginPass(UBOOL,DWORD);
+ UBOOL BeginPass(UBOOL,DWORD,UBOOL=0);
 '''+cut('void     SubmitTriangles','// 2.3.11 draw-side',h)+cut('// Cached CIF render states','} State;',h)+'''} State;
 };
 '''+cut('struct FCifProj','static FORCEINLINE FLOAT CifZmap')+cut('struct FCifCpxVert','enum ECifCachedGroup')+cut('enum ECifCachedGroup','UBOOL UCIFRenderDevice::Init(')+cut('UBOOL UCIFRenderDevice::BeginPass','// Negative kinds')+cut('void UCIFRenderDevice::ClearZ','void UCIFRenderDevice::EndFlash')+cut('void UCIFRenderDevice::SetupFilter','/*----')+cut('static INT CifClipNearCpx','// Texture acquisition')+cut('void UCIFRenderDevice::DrawComplexSurface','/*----')+r'''
@@ -174,8 +174,10 @@ int main(){
  d.tex.bVQ=0;d.DrawComplexSurface(&frame,surface,f);d.FlushBatch();
  assert(draws==2 && dd.color==0x3456);
  endfail=1;d.ClearZ(&frame);assert(!d.bFrameDrawn && !d.bFrameActive && !active);
- endfail=0;dd.lost=1;assert(!d.BeginPass(1,0) && d.TexCache.restore==1);
- reject=1;assert(!d.BeginPass(1,0) && !active);reject=binds=0;
+ endfail=0;dd.lost=1;assert(!d.BeginPass(1,0,1) && d.TexCache.restore==1 && dd.fills==1);
+ // An early clear must not be repeated. A failed early request still needs a fill.
+ assert(dd.color==0x3456);
+ reject=1;assert(!d.BeginPass(1,0) && !active && dd.fills==2);reject=binds=0;
  d.Presented=4;dd.ZPitchPixels=416;
  z.z[100][400]=0;
  z.z[299][399]=42;

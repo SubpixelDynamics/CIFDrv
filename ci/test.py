@@ -35,5 +35,5 @@ with tempfile.TemporaryDirectory() as directory:
         subprocess.run([str(work / "cache.exe")], check=True, cwd=work)
 
     for test in ("state", "restore", "geometry", "present", "frame", "layout",
-                 "fog", "queue", "lighting", "clipcost"):
+                 "fog", "sprites", "queue", "lighting", "clipcost"):
         subprocess.run([sys.executable, "-B", f"tests/{test}.py"], check=True, cwd=work)

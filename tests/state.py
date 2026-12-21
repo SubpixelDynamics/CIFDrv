@@ -38,12 +38,24 @@ int main(){
     d.FlipZ=1;
     d.SetZMode(C3D_EZCMP_LEQUAL,C3D_EZMODE_TESTON);
     assert(d.State.ZCmp==C3D_EZCMP_GEQUAL);
+    int before=d.calls;
+    d.SetZMode(C3D_EZCMP_LEQUAL,C3D_EZMODE_TESTON_WRITEZ);
+    assert(d.calls==before+1);
+    d.SetBlend(C3D_EASRC_ONE,C3D_EADST_ZERO);
+    d.SetBlend(C3D_EASRC_ONE,C3D_EADST_ONE);
+    assert(d.calls==before+4);
     int count=d.calls;
     d.SetTMapEnable(1,(C3D_HTX)1);
     d.SetTMapEnable(1,(C3D_HTX)2);
     d.SetTMapEnable(1,(C3D_HTX)2);
     assert(d.calls==count+3);
-    d.SetTMapEnable(0,NULL);assert(d.calls==count+5);
+    d.SetTMapEnable(0,NULL);assert(d.calls==count+4);
+    assert(d.State.TMapHandle==(C3D_HTX)2 && !d.State.TMapEnable);
+    d.SetTMapEnable(1,(C3D_HTX)2);assert(d.calls==count+5);
+    d.SetTMapEnable(0,NULL);
+    d.SetTMapEnable(1,(C3D_HTX)3);assert(d.calls==count+8);
+    d.fail=1;d.SetTMapEnable(0,NULL);d.fail=0;
+    d.SetTMapEnable(1,(C3D_HTX)3);assert(d.calls==count+11);
     return 0;
 }
 '''

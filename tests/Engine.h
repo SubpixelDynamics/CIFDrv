@@ -23,8 +23,11 @@ typedef unsigned __int64 QWORD;
 enum { TEXF_P8, TEXF_RGBA7, TEXF_RGB16, TEXF_RGBA8 };
 struct FColor { BYTE R,G,B,A; FColor(BYTE r=0,BYTE g=0,BYTE b=0,BYTE a=0):R(r),G(g),B(b),A(a){} };
 struct UObject {
-    UObject* GetOuter(){return NULL;}
-    const char* GetName(){return "Synthetic";}
+    UObject* Outer;
+    const char* Name;
+    UObject* GetOuter(){return Outer;}
+    UObject* GetClass(){return this;}
+    const char* GetName(){return Name ? Name : "Synthetic";}
 };
 typedef UObject UTexture;
 struct FMipmapBase { INT USize,VSize; void* DataPtr; };

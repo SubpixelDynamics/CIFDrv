@@ -82,7 +82,24 @@ static void checkMMX(){
 }
 #endif
 
+static void checkPalette(){
+    // P8 never requires MMX. Exercise every palette entry, short mip size
+    // and scalar tail against an independent lookup with guard words.
+    BYTE source[259];
+    WORD palette[256],out[261];
+    for(int j=0;j<256;j++)palette[j]=(WORD)(j*251+0x8000);
+    for(int i=0;i<259;i++)source[i]=(BYTE)(i*73);
+    for(int n=1;n<=259;n++){
+        FMipmapBase mip={n,1,source};
+        out[0]=out[n+1]=0x5aa5;
+        CifConvertMipDisplay(&mip,palette,TEXF_P8,C3D_ETF_RGB1555,out+1,1);
+        assert(out[0]==0x5aa5 && out[n+1]==0x5aa5);
+        for(int k=0;k<n;k++)assert(out[k+1]==palette[source[k]]);
+    }
+}
+
 int main(){
+    checkPalette();
     checkRGB16();
 #if defined(_MSC_VER) && defined(_M_IX86)
     checkMMX();
@@ -115,15 +132,34 @@ int main(){
     assert(c.GetTotalBytes()==1048576 && alive==65 && pals==64);
     c.Exit();assert(!alive && !regs && !pals);
     assert(c.Init(1,0,1,0,0,&dd,C3D_EPF_RGB565,NULL,NULL));
+    for(int maxc=0;maxc<256;maxc++) for(int v=0;v<256;v++)
+        assert(CifScaleChannel(v,maxc)==min(255,(int)floor(v*255.0/(maxc?maxc:255))));
     WORD pixels[64]={0};FMipmapBase m={8,8,pixels};
     FTextureInfo f={0}; f.Format=TEXF_RGB16; f.Mips[0]=&m; f.NumMips=1;f.CacheID=99;
     FCifStaged* big=new FCifStaged;
     big->BlockBytes=2097152;big->CacheID=98;c.QueueStaged(big);
     c.SetInFrame(1);assert(!c.GetTexture(&f,0));c.ProcessStaged();assert(!regs);
     c.SetInFrame(0);c.ProcessStaged();assert(regs==1 && big->Attempts==1);
+    FCifTexture* previous=c.Find(99);
+    DWORD previousOffset=previous->BlockOffset;
+    WORD* spare=c.SpareTexels; assert(spare && c.SpareBytes==sizeof(pixels));
     c.SetInFrame(1);f.bRealtime=f.bRealtimeChanged=1;
     assert(c.GetTexture(&f,0) && !f.bRealtimeChanged && regs==1);
-    c.SetInFrame(0);c.ProcessStaged();assert(regs==1 && c.GetStagedCount()==1);
+    assert(!c.SpareTexels && c.FindStaged(99)->Texels==spare);
+    c.SetInFrame(0);
+    failUnreg=true;
+    c.ProcessStaged();
+    assert(c.Find(99)==previous && regs==1 && c.GetStagedCount()==2);
+    failUnreg=false;
+    c.ProcessStaged();
+    assert(regs==1 && c.GetStagedCount()==1 && c.Find(99)->BlockOffset==previousOffset);
+    assert(c.GetTotalBytes()==128);
+    f.bRealtimeChanged=1;c.SetInFrame(1);
+    assert(c.GetTexture(&f,0));c.SetInFrame(0);
+    failReg=true;c.ProcessStaged();
+    assert(!regs && !c.Find(99) && !c.GetTotalBytes());
+    failReg=false;c.ProcessStaged();
+    assert(regs==1 && c.Find(99) && c.GetTotalBytes()==128);
     c.Exit();assert(!alive && !regs && !pals);
 
 
@@ -135,6 +171,17 @@ int main(){
     assert(plain && plain==c.GetTexture(&f,1));
     WORD* stored=(WORD*)plain->hTX;
     assert(stored[0]==0 && stored[1]==0xfc00);
+    {
+        FCifStaged same,changed,scaled;
+        assert(c.StageTexture(&same,&f,0) && same.Texels[1]==0xfc00);
+        pal[1]=FColor(0,127,0,255);
+        assert(c.StageTexture(&changed,&f,0) && changed.Texels[1]==0x81e0);
+        FColor peak(255,127,255,255);
+        f.MaxColor=&peak;
+        assert(c.StageTexture(&scaled,&f,0) && scaled.Texels[1]==0x83e0);
+        f.MaxColor=NULL;
+        pal[1]=FColor(255,0,0,255);
+    }
     failLock=1;c.OnSurfacesRestored();
     assert(!c.HeapReady() && !regs && !alive);
     failLock=0;c.OnSurfacesRestored();
@@ -194,7 +241,16 @@ int main(){
     }
     assert(c.VQMissNum==512);
     c.SetVQPlace(0);assert(CopyFileA(file,"Synthetic.VQT",TRUE));
-    UTexture texture;
+    UTexture texture={0};
+    UObject font={NULL,"Font"};
+    texture.Outer=&font;
+    assert(CopyFileA(file,"Font.Synthetic.VQT",TRUE));
+    f.Texture=&texture; f.CacheID=2999;
+    FCifTexture* page=c.GetTexture(&f,0);
+    assert(page && !page->bVQ);
+    c.DestroyTexture(page);
+    assert(DeleteFileA("Font.Synthetic.VQT"));
+    texture.Outer=NULL;
     f.Texture=&texture; f.CacheID=3000; f.bParametric=1;
     assert(!c.GetTexture(&f,0)->bVQ);
     f.bParametric=0; f.CacheID=3001;

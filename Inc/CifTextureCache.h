@@ -221,7 +221,7 @@ private:
         // RegisterStaged copies staged texels into the arena and issues
         // TextureReg (legal ONLY outside the 3D rendering state).
         C3D_BOOL     StageTexture( FCifStaged* S, FTextureInfo* Info, C3D_BOOL Masked );
-        C3D_BOOL     RegisterStaged( FCifStaged* S );
+        C3D_BOOL     RegisterStaged( FCifStaged* S, FCifTexture* Replace=NULL );
         FCifStaged*  FindStaged( QWORD CacheID );   // queued-request lookup
         void         QueueStaged( FCifStaged* S );
         void         StageFree( FCifStaged* S );
@@ -292,6 +292,15 @@ private:
 
         FCifDDraw*         DDraw;        // owner of the DirectDraw object
         // 2.3.0 staging queue (system RAM; drained outside the 3D state).
+        // Only CPU staging memory is reusable after the upload completes.
+        WORD*               SpareTexels;
+        DWORD               SpareBytes;
+        BYTE                PaletteBytes[256*sizeof(FColor)];
+        WORD                PackedPalette[256];
+        C3D_COLOR           PaletteKey;
+        DWORD               PaletteScale;
+        C3D_BOOL            PaletteValid;
+        FCifTexture*        LastFound;
         FCifStaged*        StagedHead;
         FCifStaged*        StagedTail;
         INT                StagedCount;

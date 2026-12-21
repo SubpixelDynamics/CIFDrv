@@ -101,6 +101,10 @@ or flashing textures.
    matching game's `System` folder on the Windows 98 PC. Keep the original
    texture packages.
 
+CIFDrv always uses the original pages for Unreal font objects. If an older
+converter produced font `.VQT` files, you can leave them in place. You do
+not need to reconvert the game or disable VQ for other textures.
+
 ## Optional blit presentation
 
 CIFDrv flips between the front and back buffers by default. If your driver
@@ -120,6 +124,18 @@ the next display mode change or restart. `UseVSync` applies only to flips.
 Blitting can cause tearing and uses extra video memory bandwidth. Compare
 the same scene on your card before keeping it enabled. Set `UseBlitPresent=0`
 to restore the default.
+
+## Experimental rendering options
+
+These options default to off. To try one, add it under
+`[CIFDrv.CIFRenderDevice]`, set it to `1` and restart the game.
+Compare the same scene with the option off before keeping it enabled.
+
+| Setting | What to check |
+|---|---|
+| `UseDepthQuad` | Clears depth between scenes without ending the CIF pass. Disable it if you see colour changes or objects drawing through walls. |
+| `EarlyColorClear` | Starts clearing the back buffer before recording geometry. Some drivers may wait for the last flip here. |
+| `UseQuadLists` | Sends four vertices per HUD or font tile to CIF. Disable it if menus, text or HUD elements look wrong. |
 
 ## Running in 86Box
 

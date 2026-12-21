@@ -20,7 +20,7 @@ static void Submit()
     FCifScope Frame(CZ_Frame);
     Now += 3;
     {
-        FCifScope World(CZ_World);
+        FCifScope World(CZ_Prim,CC_Small,6);
         Now += 9;
     }
     if (CIF_TIMED(CZ_Begin, Fail()) < 0)
@@ -50,11 +50,21 @@ int main()
     Submit();
     Now += 13;
     assert(P.Frame(2));
+    assert(P.Gaps[CZ_Outside]==24);
     assert(P.Average(CZ_Outside)==12 && P.Average(CZ_Frame)==5);
-    assert(P.Average(CZ_World)==9 && P.Average(CZ_Begin)==7);
+    assert(P.Average(CZ_Prim)==9 && P.Average(CZ_Begin)==7);
+    const FCifCallStats& d=P.Detail[CC_Small];
+    assert(d.Calls==2 && d.Total==18 && d.Peak==9 && d.Vertices==12);
+    P.TilePrimTicks=9;
+    P.EmptyFog=P.DynamicP8=P.TileCount=P.TileLists=1;
     P.Clear();
-    Now += 42;
+    assert(!P.TilePrimTicks && !P.EmptyFog && !P.DynamicP8 && !P.TileCount && !P.TileLists);
+    assert(!d.Calls && !d.Total && !d.Peak && !d.Vertices);
+    Now += 32;
+    { FCifScope Actors(CZ_Actors); Now+=5; }
+    Now += 10;
     assert(P.Frame(1));
+    assert(P.Gaps[CZ_Outside]==10 && P.Gaps[CZ_Actors]==32);
     assert(P.Average(CZ_Outside)==42 && !P.Average(CZ_Frame));
     puts("Exclusive cycle timings and CPU gating passed");
     return 0;

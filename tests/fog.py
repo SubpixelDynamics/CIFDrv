@@ -7,8 +7,15 @@ s=frame['code']
 s=s.replace("struct FCifProj", "static int projections;\nstruct FCifProj", 1)
 s=s.replace("FCifProj P;\n        P.W", "FCifProj P; ++projections;\n        P.W", 1)
 s=s[:s.index('void UCIFRenderDevice::CifRenderList')]+r'''
-int rings;
+int rings,probe;
 void UCIFRenderDevice::CifRenderList(C3D_VLIST v,int n){
+ if(probe){
+  if(!State.TMapEnable){
+   C3D_VTCF* q=(C3D_VTCF*)v[0];
+   assert((probe==2 && q->r==2 && q->a==0) || (probe==3 && q->a==2 && q->r==0));
+  }
+  draws++;return;
+ }
  if(rings){
   assert(n==6 || n==12);
   for(int j=0;j<n;j++){
@@ -67,7 +74,22 @@ void UCIFRenderDevice::CifRenderList(C3D_VLIST v,int n){
  surface.PolyFlags=0;d.tex.bVQ=1;
  draws=projections=0;rings=129;
  d.DrawComplexSurface(&frame,surface,f);d.FlushBatch();
- assert(draws==2*rings && projections==4*(rings+1));
+ // Only the first four base vertices and the uncached final fog ring project.
+ assert(draws==2*rings && projections==8);
+ // The next facet must start with an empty point cache, even for the same addresses.
+ draws=projections=0;
+ d.DrawComplexSurface(&frame,surface,f);d.FlushBatch();
+ assert(draws==2*rings && projections==8);
+ // Only transparent black is invisible. Alpha alone still darkens the scene.
+ f.Polys=&poly;memset(pair,0,sizeof(pair));GCifProfile.Active=1;
+ for(probe=1;probe<=3;probe++){
+  pair[2]=pair[6]=probe==2;pair[3]=pair[7]=probe==3;
+  draws=0;
+  d.DrawComplexSurface(&frame,surface,f);d.FlushBatch();
+  assert(draws==(probe==1?1:2));
+  assert(d.State.TMapEnable==(probe==1));
+ }
+ assert(GCifProfile.EmptyFog==1);GCifProfile.Active=0;probe=0;
  // A fully rejected ring must invalidate the previous facet's saved entry.
  f.Polys=&poly;
  for(int t=0;t<4;t++)a[t].Point.Z=.5f;

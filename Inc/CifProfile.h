@@ -27,16 +27,34 @@ static __forceinline FCifTicks CifReadTSC()
 #define CIF_READ_TSC CifReadTSC
 #endif
 
+// Subsets of the existing exclusive zones. Reuse their timestamps.
+enum ECifCall { CC_Small, CC_Large, CC_Strip, CC_Bind, CC_State, CC_End, CC_Register, CC_Count };
+struct FCifCallStats
+{
+        FCifTicks Total, Peak;
+        unsigned Calls, Vertices;
+};
+
 struct FCifProfiler
 {
         FCifTicks Last, Cycles[CZ_Count];
+        FCifCallStats Detail[CC_Count];
+        FCifTicks Gaps[CZ_Count];
+        FCifTicks TilePrimTicks;
+        unsigned TileLists, TileCount, EmptyFog, DynamicP8;
+        unsigned NativeTiles, SkippedStates, DepthQuads, Merged, SharedPoints, ReusedBlocks, RgbBytes, DynamicBytes;
         int Enabled, Active, Frames;
         ECifZone Current;
 
         void Clear()
         {
                 Frames = 0;
-                for( int i=0; i<CZ_Count; i++ ) Cycles[i] = 0;
+                TilePrimTicks = 0;
+                TileLists = TileCount = EmptyFog = DynamicP8 = 0;
+                NativeTiles = SkippedStates = DepthQuads = Merged = SharedPoints = ReusedBlocks = RgbBytes = DynamicBytes = 0;
+                FCifCallStats Empty = {0};
+                for( int j=0; j<CC_Count; j++ ) Detail[j] = Empty;
+                for( int i=0; i<CZ_Count; i++ ) Cycles[i] = Gaps[i] = 0;
         }
         void Configure( int Requested, int HasTSC )
         {
@@ -45,11 +63,23 @@ struct FCifProfiler
                 Current = CZ_Outside;
                 Clear();
         }
-        void Switch( ECifZone Next )
+        void Switch( ECifZone Next, ECifCall Call=CC_Count, unsigned Vertices=0 )
         {
                 FCifTicks Now = CIF_READ_TSC();
                 if( Now >= Last )
-                        Cycles[Current] += Now-Last;
+                {
+                        FCifTicks Delta = Now-Last;
+                        Cycles[Current] += Delta;
+                        if( Current==CZ_Outside ) Gaps[Next]+=Delta;
+                        if( Call!=CC_Count )
+                        {
+                                FCifCallStats& D=Detail[Call];
+                                D.Total+=Delta;
+                                if( Delta>D.Peak ) D.Peak=Delta;
+                                D.Calls++;
+                                D.Vertices+=Vertices;
+                        }
+                }
                 else
                         Clear();
                 Current = Next;
@@ -78,14 +108,17 @@ extern FCifProfiler GCifProfile;
 struct FCifScope
 {
         ECifZone Previous;
-        FCifScope( ECifZone Zone )
+        ECifCall Call;
+        unsigned Vertices;
+        FCifScope( ECifZone Zone, ECifCall InCall=CC_Count, unsigned N=0 )
+        : Call(Zone==CZ_End ? CC_End : InCall), Vertices(N)
         {
                 Previous = GCifProfile.Active ? GCifProfile.Current : CZ_Count;
                 if( Previous != CZ_Count ) GCifProfile.Switch(Zone);
         }
         ~FCifScope()
         {
-                if( Previous != CZ_Count ) GCifProfile.Switch(Previous);
+                if( Previous != CZ_Count ) GCifProfile.Switch(Previous,Call,Vertices);
         }
 };
 
