@@ -381,7 +381,7 @@ void FCifDDraw::UnlockBack()
 // fs_run does the same every frame on the target machine).  A lost surface
 // is restored once and the fill retried; any other failure is reported and
 // the frame continues (the CIF clear quad still paints color afterwards).
-C3D_BOOL FCifDDraw::ColorFill( DWORD FillColor )
+C3D_BOOL FCifDDraw::ColorFill( DWORD FillColor, C3D_BOOL Early )
 {
         if( !Back )
                 return 0;
@@ -389,7 +389,14 @@ C3D_BOOL FCifDDraw::ColorFill( DWORD FillColor )
         appMemzero( &Fx, sizeof(Fx) );
         Fx.dwSize      = sizeof(Fx);
         Fx.dwFillColor = FillColor;
-        HRESULT h = Back->Blt( NULL, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &Fx );
+        // A pending flip may own this buffer until retrace. Let the CPU
+        // record the frame instead of waiting here. BeginPass will retry
+        // with DDBLT_WAIT and handle any surface loss before drawing.
+        if( Early && !bBlitPresent && (!Primary || Primary->GetFlipStatus(DDGFS_ISFLIPDONE)!=DD_OK) )
+                return 0;
+        DWORD Flags = Early ? DDBLT_COLORFILL : DDBLT_COLORFILL | DDBLT_WAIT;
+        HRESULT h = Back->Blt( NULL, NULL, NULL, Flags, &Fx );
+        if( Early ) return h==DD_OK;
         if( FAILED( h ) && h == DDERR_SURFACELOST )
         {
                 Recover();

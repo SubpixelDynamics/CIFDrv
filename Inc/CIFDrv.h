@@ -61,6 +61,8 @@ public:
         BITFIELD UseMipmaps;          // register engine mip chains (default 1)
         BITFIELD UsePrecache;         // Allow UT432 to pre-load VQ textures.
         BITFIELD UseQuadLists;
+        BITFIELD UseVisibilityCulling;
+        BITFIELD UseDepthRanges;
         BITFIELD UseDepthQuad;
         BITFIELD EarlyColorClear;
         BITFIELD UseBlitPresent;      // copy back to primary (default 0)
@@ -96,7 +98,9 @@ public:
                 new(GetClass(),TEXT("UseBilinear"),       RF_Public)UBoolProperty( CPP_PROPERTY(UseBilinear       ), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("UseMipmaps"),        RF_Public)UBoolProperty( CPP_PROPERTY(UseMipmaps        ), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("UsePrecache"),       RF_Public)UBoolProperty( CPP_PROPERTY(UsePrecache       ), TEXT("Options"), CPF_Config );
+                new(GetClass(),TEXT("UseVisibilityCulling"), RF_Public)UBoolProperty( CPP_PROPERTY(UseVisibilityCulling), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("UseQuadLists"),      RF_Public)UBoolProperty( CPP_PROPERTY(UseQuadLists      ), TEXT("Options"), CPF_Config );
+                new(GetClass(),TEXT("UseDepthRanges"),    RF_Public)UBoolProperty( CPP_PROPERTY(UseDepthRanges    ), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("UseDepthQuad"),      RF_Public)UBoolProperty( CPP_PROPERTY(UseDepthQuad      ), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("EarlyColorClear"),   RF_Public)UBoolProperty( CPP_PROPERTY(EarlyColorClear   ), TEXT("Options"), CPF_Config );
                 new(GetClass(),TEXT("UseBlitPresent"),    RF_Public)UBoolProperty( CPP_PROPERTY(UseBlitPresent    ), TEXT("Options"), CPF_Config );
@@ -231,8 +235,6 @@ private:
         }
         C3D_EC CifRenderList( C3D_VLIST V, C3D_UINT32 N )
         {
-                // FlushBatch constructs a contiguous vertex array in list order.
-                if( Recording ) return QueueCommand(-1,N,BatchVerts);
                 FCifScope Timer(CZ_Prim,N<=6 ? CC_Small : CC_Large,N);
                 C3D_EC Ec = FCifApi::RenderPrimList( V, N );
                 if( Ec != C3D_EC_OK )

@@ -41,7 +41,7 @@ public:
 	// the clear color (a failed frame can never show stale desktop
 	// garbage) and gives the Rage Pro command FIFO a proven drain point
 	// between frames.  Returns 0 on failure (frame continues regardless).
-	C3D_BOOL ColorFill( DWORD FillColor );
+	C3D_BOOL ColorFill( DWORD FillColor, C3D_BOOL Early=0 );
 
 	// Clear depth outside RenderBegin/End. Validate first use and repair a
         // rejected or incorrect blit through a pitched 16-bit lock.

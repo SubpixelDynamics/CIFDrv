@@ -15,7 +15,10 @@ Clip projected geometry to the viewport before submission. The CIF interface
 expects screen-space vertices within its coordinate limits. Use the same
 reciprocal depth for projection and perspective-correct texture coordinates.
 The renderer queues draw state and geometry for submission at Unlock.
-Finish queued primitives before touching storage they reference.
+While recording, triangle fans expand directly into the unused tail of
+the frame vertex array. FlushBatch commits the pending range before any
+tile, strip or depth reset. Growth can relocate the array, so recording
+uses offsets and replay constructs the pointer lists after recording ends.
 Replay can combine adjacent triangle lists up to the vertex pool limit.
 A strip, a state change or a depth reset ends the group. Blend and depth
 setters submit only changed values while the cached pair is valid. After
@@ -27,6 +30,21 @@ Untextured overlays disable sampling but can keep a pinned texture
 selected. Re-enabling the same texture then needs one state write.
 Unlock detaches the handle before processing pending uploads.
 
+`UseVisibilityCulling` filters triangle pointers during replay. It leaves
+the recorded vertices and draw order intact. The filter needs normal
+depth writes, a less-than-or-equal depth comparison, an opaque blend
+and an enabled texture without masking. It bypasses tiles, strips, fog
+overlays, reversed depth, missing depth buffers and depth quad mode.
+
+The filter tracks up to four large opaque triangles in the current
+depth pass. It drops a triangle only if all three vertices lie at least
+two pixels inside one occluder and more than eight depth units behind
+its farthest vertex. A separate test rejects triangles whose coordinates
+on either axis all lie within 3/16 pixel of the same integer. This assumes
+half-integer pixel centres and allows a quarter pixel for vertex snapping.
+Triangle area alone never determines visibility. The feature defaults to
+off because testing every eligible triangle costs CPU time.
+
 Recording drops an overwritten scalar state only when there is no
 intervening primitive or depth reset. The surviving writes retain their
 order. Tile packets own four corners per tile. By default, each tile
@@ -35,14 +53,31 @@ native quad path falls back to triangles for the rest of the frame if
 CIF rejects the selection or list. A driver can accept an operation
 and still render it incorrectly.
 
+`UseDepthRanges` can avoid the first mid-frame RenderEnd, depth clear
+and RenderBegin. It requires a working depth buffer with normal depth
+direction and `UseDepthQuad=0`. The first scene must occupy depths
+64640 through 65535. Subtracting 1024 from the next scene places its
+farthest vertex at 64511 or closer. This integer translation preserves
+depth differences and leaves screen tiles at zero in front.
+
+The renderer restores the translated prefix and uses a normal clear
+if it encounters near geometry below 2048, a strip, an unsupported
+depth comparison, an equality test near the clear value or a tile
+with varying depth. Later resets use the normal path. The frame owns
+the translated vertices and consumes them once. At a successful join
+the renderer skips unchanged initial states unless the visibility
+filter needs those writes to reconstruct its state.
+
 `UseDepthQuad` affects only recorded mid-frame resets. It draws two
 triangles with the depth comparison set to always, depth writes enabled
 and source and destination blend factors zero and one. A rejected state
 or draw falls back to RenderEnd and a DirectDraw depth clear. The recorder
 invalidates draw state at every reset. The first pass always clears depth
 through DirectDraw. `EarlyColorClear` requests the colour fill after staged
-textures are processed in Lock. BeginPass retries a failed request and
-still checks for surface restoration before replay.
+textures are processed in Lock. In flip mode, a pending or unknown
+flip status defers the clear. The early request omits DDBLT_WAIT.
+BeginPass uses the usual blocking fill if necessary and still checks
+for surface restoration before replay.
 
 Within a multi-polygon facet, the base pass can reuse a projected and
 shaded vertex when two polygons reference the same engine point. The
@@ -101,10 +136,10 @@ ends with `EMMS` before returning to code that uses x87 floating point.
 The scalar path handles smaller mips, leftover texels and CPUs without MMX.
 Palette lookups, RGB565 copies and VQT decoding keep their existing paths.
 
-The cache can retain one released RGB staging buffer of up to 256 KiB in
-system memory. Only an exact-size request can claim it. Converted texels
+The cache can retain up to four released RGB staging buffers totalling
+at most 256 KiB in system memory. Reuse requires an exact size match. Converted texels
 overwrite the old contents and each level clears its alignment padding.
-The buffer never aliases a registered VRAM block. The last packed palette
+These buffers never alias a registered VRAM block. The last packed palette
 is valid only for matching source bytes, MaxColor and display format.
 Display changes rebuild the cache. Unlinking a texture also invalidates
 the last lookup if it pointed at that texture.
@@ -178,8 +213,20 @@ including any failed native attempts. Tile preparation remains in `tiles`.
 `emptyFog` counts visible world rings omitted because the entire clipped
 overlay was transparent black. `dynamicP8Bytes` is the part of
 `dynamicBytes` produced from paletted textures, including alignment.
+With early clearing enabled, `earlyFills` counts accepted requests and
+`deferredFills` counts frames that need the usual clear in BeginPass.
 The workload counters cover the whole interval. The older frame line
 shows geometry counts from a single frame.
+
+`CIFDrv depth ranges` counts successful joins, fallbacks and redundant
+state writes avoided at a join. `CIFDrv reuse` counts reused RGB buffers,
+consecutive tiles that reused state and texture scale, and constant
+light or fog neighbourhoods that skipped bilinear interpolation.
+
+`CIFDrv visibility` appears when profiling records eligible triangles.
+`tested` counts those triangles, `hidden` counts depth rejections and
+`noSamples` counts triangles that missed pixel centres. The two rejection
+counts are disjoint. The filter runs inside `frame`, before `prim`.
 
 `CIFDrv gaps` splits `outside` into average ticks per frame according to
 the next timed entry. `lock` is the interval leading up to the next frame.

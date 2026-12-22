@@ -295,6 +295,8 @@ private:
         // Only CPU staging memory is reusable after the upload completes.
         WORD*               SpareTexels;
         DWORD               SpareBytes;
+        WORD*               ExtraTexels[3];
+        DWORD               ExtraBytes[3];
         BYTE                PaletteBytes[256*sizeof(FColor)];
         WORD                PackedPalette[256];
         C3D_COLOR           PaletteKey;

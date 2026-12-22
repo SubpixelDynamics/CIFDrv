@@ -94,7 +94,12 @@ struct FSurfaceInfo{DWORD PolyFlags;FTextureInfo *Texture,*LightMap,*FogMap;};
 struct FCifTexture{C3D_HTX hTX;int bVQ,bMipMapped;};
 enum {PF_Masked=1,PF_Invisible=2,PF_Modulated=4,PF_Highlighted=8,PF_Translucent=16,PF_NoSmooth=32,PF_Unlit=64,PF_Selected=128,PF_Occlude=256,GIsEditor=0};
 '''+cut('struct FCifLight','// Working vertex')+r'''
+#include <stdlib.h>
+#define appRealloc(p,n,t) realloc(p,n)
+#define appMemcpy memcpy
+'''+cut('struct FCifCommand','static HMODULE   GCifDll')+r'''
 struct UCIFRenderDevice {
+ FCifFrame* Pending;
  FCifDDraw DDraw;
  struct Cache{
    int staged,restore;
@@ -104,7 +109,7 @@ struct UCIFRenderDevice {
    void ProcessStaged(){assert(!active);staged++;}
  }TexCache;
  struct Cap{int u32CIFCaps1;}Info;
- int Recording; void QueueCommand(int,int,void*){assert(0);} int bFrameActive,bFrameDrawn,bHasZBuffer,FlipZ,FlipY,SizeX,SizeY,Presented,StatCifErrs,UseDither;
+ int Recording; C3D_EC QueueCommand(INT,DWORD,const C3D_VTCF*); int bFrameActive,bFrameDrawn,bHasZBuffer,FlipZ,FlipY,SizeX,SizeY,Presented,StatCifErrs,UseDither;
  int RenderBeginFails,FrameCounter,hRC,SubmitSerial,ZClearSerial,LockBackFails;
  int StatSurfs,StatPolys,StatTexSwitches,StatBatches,BatchNumTris,BatchMaxTris;
  int SupportsFogMaps,StatFogMaps,WorldLightFloor,VQModulate,UseMipmaps,UseBilinear,UseLightmaps,MaskTexop;
@@ -127,13 +132,8 @@ struct UCIFRenderDevice {
 '''+cut('void     SubmitTriangles','// 2.3.11 draw-side',h)+cut('// Cached CIF render states','} State;',h)+'''} State;
 };
 '''+cut('struct FCifProj','static FORCEINLINE FLOAT CifZmap')+cut('struct FCifCpxVert','enum ECifCachedGroup')+cut('enum ECifCachedGroup','UBOOL UCIFRenderDevice::Init(')+cut('UBOOL UCIFRenderDevice::BeginPass','// Negative kinds')+cut('void UCIFRenderDevice::ClearZ','void UCIFRenderDevice::EndFlash')+cut('void UCIFRenderDevice::SetupFilter','/*----')+cut('static INT CifClipNearCpx','// Texture acquisition')+cut('void UCIFRenderDevice::DrawComplexSurface','/*----')+r'''
+'''+cut('C3D_EC UCIFRenderDevice::QueueCommand','// Only used at a recorded depth')+r'''
 void UCIFRenderDevice::CifRenderList(C3D_VLIST v,int n){
- if(Recording){
-  const int order[]={0,1,2,0,2,3,4,5,6};
-  assert(n==9);
-  for(int j=0;j<n;j++)assert(!v[j] && BatchVerts[j].x==order[j]);
-  return;
- }
  for(int j=0;j<n;j++)assert(v[j]==BatchVerts+j);
  assert(active && n==6 && State.TMapEnable && State.TMapHandle==tex.hTX);
  assert(State.ZCmp==C3D_EZCMP_LEQUAL && State.ZMode==C3D_EZMODE_TESTON_WRITEZ);
@@ -227,11 +227,29 @@ int main(){
   C3D_VTCF src[7]={0};
   memset(ptr,0,sizeof(ptr));
   for(int j=0;j<7;j++)src[j].x=(float)j;
+  FCifFrame packet={0};batch.Pending=&packet;
+  packet.Limit=6;packet.Vertices=(C3D_VTCF*)malloc(6*sizeof(C3D_VTCF));
   batch.Recording=batch.bFrameActive=1;
   batch.SubmitTriangles(C3D_EPRIM_QUAD,4,src);
   batch.SubmitTriangles(C3D_EPRIM_TRI,3,src+4);
   batch.FlushBatch();
   assert(!batch.BatchNumTris && batch.StatBatches==1);
+  const int order[]={0,1,2,0,2,3,4,5,6};
+  assert(packet.Used==9 && packet.Count==1 && packet.Commands[0].Kind==-1 && packet.Commands[0].Value==9);
+  for(int t=0;t<9;t++)assert(packet.Vertices[t].x==order[t]);
+  assert(!packet.Reserve(524288));
+  // A strip or tile follows a committed batch, and the next fan
+  // starts after that payload even if the queue has to grow.
+  assert(batch.QueueCommand(-4,4,src)==C3D_EC_OK);
+  batch.SubmitTriangles(C3D_EPRIM_TRI,3,src+2);
+  batch.FlushBatch();
+  assert(packet.Count==3 && packet.Used==16);
+  assert(!memcmp(packet.Vertices+9,src,4*sizeof(*src)));
+  assert(!memcmp(packet.Vertices+13,src+2,3*sizeof(*src)));
+  packet.Used=524287;
+  batch.SubmitTriangles(C3D_EPRIM_TRI,3,src);
+  assert(packet.Failed && !batch.BatchNumTris && batch.StatCifErrs==1);
+  free(packet.Vertices);free(packet.Commands);
   batch.Recording=batch.bFrameActive=0;
  }
  return 0;

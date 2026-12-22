@@ -3,6 +3,7 @@ from pathlib import Path
 from subprocess import run
 r=Path('Src/CifRender.cpp').read_text('latin1')
 dd=Path('Src/CifDDraw.cpp').read_text('latin1')
+fill=dd[dd.index('C3D_BOOL FCifDDraw::ColorFill('):dd.index('C3D_BOOL FCifDDraw::DepthFillZ(')]
 present=dd[dd.index('C3D_BOOL FCifDDraw::Present('):dd.index('C3D_BOOL FCifDDraw::Recover()')]
 assert 'UseBlitPresent     = 0;' in r
 assert r.index('CifCfgBool( TEXT("UseBlitPresent")') < r.index('if( !InitHardware( NewX, NewY ) )')
@@ -24,17 +25,30 @@ enum {C3D_ERS_TMAP_EN=1,C3D_ERS_TMAP_SELECT};
 int logs,errors,failEnd,step;
 void debugf(int level,const char*,...){if(level==NAME_Log)logs++;else errors++;}
 struct FCifApi {static int RenderEnd(){assert(step==2);step=0;return failEnd;}};
+typedef unsigned long DWORD;
 typedef int HRESULT;
 enum {DD_OK=0, DDERR_SURFACELOST=-1, DDERR_UNSUPPORTED=-2, DDERR_NOBLTHW=-3,
       DDBLT_WAIT=1, DDFLIP_WAIT=2, DDFLIP_NOVSYNC=4};
+#define SUCCEEDED(x) ((x)>=0)
 #define FAILED(x) ((x)<0)
+#include <string.h>
+#define appMemzero(p,n) memset(p,0,n)
+enum { DDBLT_COLORFILL=8, DDGFS_ISFLIPDONE=2 };
+struct DDBLTFX {DWORD dwSize,dwFillColor;};
 struct Surface {
+    int status,checks,clears;
+    HRESULT GetFlipStatus(DWORD mode){assert(mode==DDGFS_ISFLIPDONE); checks++; return status;}
     int flips,blits,flags,flipResult,blitResult;
     Surface* source;
     HRESULT Flip(void* target,int f){
         assert(!target); flags=f; flips++; return flipResult;
     }
     HRESULT Blt(void* dst,Surface* src,void* rect,int f,void* fx){
+        if(f&DDBLT_COLORFILL){
+            DDBLTFX* fill=(DDBLTFX*)fx;
+            assert(!src && !dst && !rect && fill->dwSize==sizeof(*fill) && fill->dwFillColor==123);
+            clears++; flags=f; return blitResult;
+        }
         assert(!dst && !rect && !fx && f==DDBLT_WAIT);
         source=src; blits++; return blitResult;
     }
@@ -45,8 +59,9 @@ struct FCifDDraw {
     int UsesBlit() const {return bBlitPresent;}
     void Recover(){recoveries++;}
     C3D_BOOL Present(C3D_BOOL);
+    C3D_BOOL ColorFill(DWORD,C3D_BOOL=0);
 };
-'''+present+'''
+'''+fill+present+'''
 struct UCIFRenderDevice {
     int StatCifErrs,bFrameActive,bFrameDrawn,bHardwareReady,UseVSync,Presented,FlipFailures,FrameCounter;
     struct Cache {int uploads; void SetInFrame(int){} void ProcessStaged(){uploads++;}} TexCache;
@@ -66,6 +81,21 @@ int main(){
     UCIFRenderDevice d={0};
     Surface front={0},back={0};
     d.DDraw.Primary=&front; d.DDraw.Back=&back;
+    front.status=-4;
+    assert(!d.DDraw.ColorFill(123,1) && !back.clears);
+    assert(d.DDraw.ColorFill(123) && back.flags==(DDBLT_COLORFILL|DDBLT_WAIT));
+    front.status=DD_OK;
+    back.blitResult=-4;
+    assert(!d.DDraw.ColorFill(123,1) && back.flags==DDBLT_COLORFILL);
+    back.blitResult=DD_OK;
+    assert(d.DDraw.ColorFill(123,1) && back.clears==3 && front.checks==3);
+    d.DDraw.bBlitPresent=1;
+    front.status=-4;
+    assert(d.DDraw.ColorFill(123,1) && front.checks==3);
+    back.blitResult=DDERR_SURFACELOST;
+    assert(!d.DDraw.ColorFill(123,1) && !d.DDraw.recoveries);
+    assert(!d.DDraw.ColorFill(123) && d.DDraw.recoveries==1 && back.clears==7);
+    back.blitResult=front.status=d.DDraw.recoveries=d.DDraw.bBlitPresent=0;
     failEnd=1;d.frame(1);
     assert(d.StatCifErrs==1 && !front.flips && !d.TexCache.uploads && !logs);
     failEnd=0;d.frame(0);assert(!front.flips && !logs);

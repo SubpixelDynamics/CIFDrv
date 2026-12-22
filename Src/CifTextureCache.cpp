@@ -99,6 +99,8 @@ FCifTextureCache::FCifTextureCache()
 #endif
         SpareTexels = NULL;
         SpareBytes = 0;
+        appMemzero(ExtraTexels,sizeof(ExtraTexels));
+        appMemzero(ExtraBytes,sizeof(ExtraBytes));
         LastFound = NULL;
         PaletteValid=0;
         StagedHead = StagedTail = NULL;
@@ -286,6 +288,12 @@ void FCifTextureCache::Exit()
         while( StagedHead )
                 StageFree( StagedHead );
         PaletteValid=0;
+        for( INT slot=0;slot<3;slot++ )
+        {
+                if( ExtraTexels[slot] ) appFree(ExtraTexels[slot]);
+                ExtraTexels[slot]=NULL;
+                ExtraBytes[slot]=0;
+        }
         if( SpareTexels ) appFree(SpareTexels);
         SpareTexels = NULL;
         SpareBytes = 0;
@@ -1870,7 +1878,19 @@ C3D_BOOL FCifTextureCache::StageTexture( FCifStaged* S, FTextureInfo* Info, C3D_
                 SpareBytes=0;
         }
         else
+        {
+                for( INT slot=0;slot<3;slot++ )
+                        if( ExtraBytes[slot]==NeedBytes && ExtraTexels[slot] )
+                        {
+                                S->Texels=ExtraTexels[slot];
+                                ExtraTexels[slot]=NULL;
+                                ExtraBytes[slot]=0;
+                                break;
+                        }
+        }
+        if( !S->Texels )
                 S->Texels = (WORD*) appMalloc( NeedBytes, TEXT("CIFDrv_StagedTexels") );
+        else if( GCifProfile.Active ) GCifProfile.BufferHits++;
         if( !S->Texels )
         {
                 RegisterFailures++;
@@ -1981,11 +2001,26 @@ void FCifTextureCache::StageFree( FCifStaged* S )
                         StagedTail = Prev;
                 StagedCount--;
                 StagedBytes -= S->BlockBytes + (S->bVQ ? 2048u : 0u);
-                if( !S->bVQ && S->Texels && S->BlockBytes<=256*1024 && !SpareTexels )
+                // Keep multiple upload sizes for scenes with animated
+                // textures. The total spare capacity stays at 256 KiB.
+                if( !S->bVQ && S->Texels && S->BlockBytes &&
+                    S->BlockBytes<=256*1024-SpareBytes-ExtraBytes[0]-ExtraBytes[1]-ExtraBytes[2] )
                 {
-                        SpareTexels=S->Texels;
-                        SpareBytes=S->BlockBytes;
-                        S->Texels=NULL;
+                        if( !SpareTexels )
+                        {
+                                SpareTexels=S->Texels;
+                                SpareBytes=S->BlockBytes;
+                                S->Texels=NULL;
+                        }
+                        else
+                                for( INT slot=0;slot<3;slot++ )
+                                        if( !ExtraTexels[slot] )
+                                        {
+                                                ExtraTexels[slot]=S->Texels;
+                                                ExtraBytes[slot]=S->BlockBytes;
+                                                S->Texels=NULL;
+                                                break;
+                                        }
                 }
         }
         delete S;

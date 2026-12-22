@@ -41,7 +41,9 @@ struct FCifProfiler
         FCifCallStats Detail[CC_Count];
         FCifTicks Gaps[CZ_Count];
         FCifTicks TilePrimTicks;
-        unsigned TileLists, TileCount, EmptyFog, DynamicP8;
+        unsigned BufferHits, TileReuse, FlatSamples;
+        unsigned Tested, Hidden, NoSamples, DepthRanges, RangeFallbacks, KeptStates;
+        unsigned TileLists, TileCount, EmptyFog, DynamicP8, EarlyFills, DeferredFills;
         unsigned NativeTiles, SkippedStates, DepthQuads, Merged, SharedPoints, ReusedBlocks, RgbBytes, DynamicBytes;
         int Enabled, Active, Frames;
         ECifZone Current;
@@ -50,7 +52,9 @@ struct FCifProfiler
         {
                 Frames = 0;
                 TilePrimTicks = 0;
-                TileLists = TileCount = EmptyFog = DynamicP8 = 0;
+                BufferHits = TileReuse = FlatSamples = 0;
+                Tested = Hidden = NoSamples = DepthRanges = RangeFallbacks = KeptStates = 0;
+                TileLists = TileCount = EmptyFog = DynamicP8 = EarlyFills = DeferredFills = 0;
                 NativeTiles = SkippedStates = DepthQuads = Merged = SharedPoints = ReusedBlocks = RgbBytes = DynamicBytes = 0;
                 FCifCallStats Empty = {0};
                 for( int j=0; j<CC_Count; j++ ) Detail[j] = Empty;

@@ -142,6 +142,20 @@ int main(){
     c.SetInFrame(0);c.ProcessStaged();assert(regs==1 && big->Attempts==1);
     FCifTexture* previous=c.Find(99);
     DWORD previousOffset=previous->BlockOffset;
+    // Two outstanding animated uploads can reuse different buffer sizes.
+    FCifStaged* other=new FCifStaged;
+    other->Texels=(WORD*)appMalloc(32,TEXT("spare test"));
+    other->BlockBytes=32;
+    WORD* saved=other->Texels;
+    c.QueueStaged(other);c.StageFree(other);
+    assert(c.ExtraTexels[0]==saved && c.ExtraBytes[0]==32);
+    {
+        FCifStaged sample;
+        FMipmapBase smallMip={4,4,pixels};FTextureInfo smallInfo=f;
+        smallInfo.Mips[0]=&smallMip;
+        assert(c.StageTexture(&sample,&smallInfo,0));
+        assert(sample.Texels==saved && !c.ExtraTexels[0] && !c.ExtraBytes[0]);
+    }
     WORD* spare=c.SpareTexels; assert(spare && c.SpareBytes==sizeof(pixels));
     c.SetInFrame(1);f.bRealtime=f.bRealtimeChanged=1;
     assert(c.GetTexture(&f,0) && !f.bRealtimeChanged && regs==1);

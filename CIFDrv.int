@@ -29,9 +29,17 @@ Description=In UT432, upload matching VQ textures when space is available. Disab
 Caption=Use vsync
 Description=Wait for vertical blank when flipping. Some drivers ignore the off setting.
 
+[CIFDrv.CIFRenderDevice.UseVisibilityCulling]
+Caption=Conservative visibility culling
+Description=Skip hidden opaque triangles and triangles between pixel centres. Experimental. Default off.
+
 [CIFDrv.CIFRenderDevice.UseQuadLists]
 Caption=Experimental quad lists
 Description=Submit tiles as four vertices per quad. Default off.
+
+[CIFDrv.CIFRenderDevice.UseDepthRanges]
+Caption=Use separate depth ranges
+Description=Avoid a mid-frame depth clear when the scene depths fit. Experimental. Default off.
 
 [CIFDrv.CIFRenderDevice.UseDepthQuad]
 Caption=Experimental depth clear

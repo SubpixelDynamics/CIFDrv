@@ -56,9 +56,12 @@ int main()
     const FCifCallStats& d=P.Detail[CC_Small];
     assert(d.Calls==2 && d.Total==18 && d.Peak==9 && d.Vertices==12);
     P.TilePrimTicks=9;
-    P.EmptyFog=P.DynamicP8=P.TileCount=P.TileLists=1;
+    P.BufferHits=P.TileReuse=P.FlatSamples=P.DepthRanges=P.RangeFallbacks=P.KeptStates=1;
+    P.EarlyFills=P.DeferredFills=P.Tested=P.Hidden=P.NoSamples=P.EmptyFog=P.DynamicP8=P.TileCount=P.TileLists=1;
     P.Clear();
-    assert(!P.TilePrimTicks && !P.EmptyFog && !P.DynamicP8 && !P.TileCount && !P.TileLists);
+    assert(!P.BufferHits && !P.TileReuse && !P.FlatSamples && !P.DepthRanges && !P.RangeFallbacks && !P.KeptStates);
+    assert(!P.EarlyFills && !P.DeferredFills);
+    assert(!P.Tested && !P.Hidden && !P.NoSamples && !P.TilePrimTicks && !P.EmptyFog && !P.DynamicP8 && !P.TileCount && !P.TileLists);
     assert(!d.Calls && !d.Total && !d.Peak && !d.Vertices);
     Now += 32;
     { FCifScope Actors(CZ_Actors); Now+=5; }

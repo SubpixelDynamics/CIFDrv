@@ -21,7 +21,12 @@ struct Vec {
     Vec operator*(float t)const{Vec p={X*t,Y*t,Z*t,W*t};return p;}
 };
 struct FTransTexture {Vec Point,Light,Fog;float U,V;};
+typedef int UBOOL;
+#define appRealloc(p,n,t) realloc(p,n)
+'''+take('struct FCifCommand','static HMODULE   GCifDll')+'''
 struct UCIFRenderDevice {
+    FCifFrame* Pending;
+    int Recording,StatCifErrs;
     int bFrameActive,SubmitSerial,BatchMaxTris,BatchNumTris,StatBatches,Strips;
     C3D_VTCF* BatchVerts;
     void** BatchPtrs;
@@ -64,6 +69,13 @@ int main(){
     // The right column is padding. A vertical sample must use the mip pitch.
     CifSampleLightmap(map,1.f,1.f,v,1);
     assert(v->r==50 && v->g==40 && v->b==30 && v->a==99);
+    BYTE flat[16];memset(flat,7,sizeof(flat));
+    mip.DataPtr=flat;f.UClamp=2;assert(CifPrepareLightmap(&f,map));
+    v->a=50;CifSampleLightmap(map,.5f,.5f,v);
+    assert(v->r==7 && v->g==7 && v->b==7 && v->a==50);
+    CifSampleLightmap(map,.5f,.5f,v,1);assert(v->a==7);
+    flat[15]=11;CifSampleLightmap(map,.5f,.5f,v,1);assert(v->a==8);
+    mip.DataPtr=pixels;
     FColor palette[256];palette[10]=FColor(0,0,100);palette[20]=FColor(100,0,0);
     f.Palette=palette;f.Format=TEXF_P8;f.UClamp=2;f.VClamp=1;
     assert(CifPrepareLightmap(&f,map));

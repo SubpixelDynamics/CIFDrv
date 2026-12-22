@@ -57,6 +57,18 @@ int main(){
         C3D_VTCF& a=captured[i];C3D_VTCF& b=captured[i+6];
         assert(a.x==b.x && a.y==b.y && a.z==b.z && a.w==b.w && b.a==255);
     }
+    FCifFrame packet={0};
+    d.Recording=1;d.Pending=&packet;
+    GCifProfile.Active=1;
+    d.DrawTile(&scene,tex,0,0,8,8,0,0,8,8,NULL,1,white,white,0);
+    d.DrawTile(&scene,tex,8,0,8,8,8,0,8,8,NULL,1,white,white,0);
+    assert(packet.Used==8 && GCifProfile.TileReuse==1 && packet.Vertices[4].s==.125f);
+    tex.UScale=2;
+    d.DrawTile(&scene,tex,16,0,8,8,8,0,8,8,NULL,1,white,white,0);
+    assert(GCifProfile.TileReuse==1 && packet.Vertices[8].s==.0625f);
+    d.DrawTile(&scene,tex,16,0,8,8,8,0,8,8,NULL,1,white,white,PF_NoSmooth);
+    assert(GCifProfile.TileReuse==1);
+    free(packet.Vertices);free(packet.Commands);
     return 0;
 }
 """

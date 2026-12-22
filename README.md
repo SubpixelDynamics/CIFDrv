@@ -133,9 +133,11 @@ Compare the same scene with the option off before keeping it enabled.
 
 | Setting | What to check |
 |---|---|
+| `UseDepthRanges` | Keeps distant sky and foreground geometry in one CIF pass when their depths fit. Leave `UseDepthQuad` and `FlipZ` off. Check sky edges, portals, weapons and fog for missing pixels. |
 | `UseDepthQuad` | Clears depth between scenes without ending the CIF pass. Disable it if you see colour changes or objects drawing through walls. |
-| `EarlyColorClear` | Starts clearing the back buffer before recording geometry. Some drivers may wait for the last flip here. |
+| `EarlyColorClear` | Tries to clear the back buffer before recording geometry. If the flip is pending or the driver rejects the request, CIFDrv clears it before drawing. |
 | `UseQuadLists` | Sends four vertices per HUD or font tile to CIF. Disable it if menus, text or HUD elements look wrong. |
+| `UseVisibilityCulling` | Skips fully hidden opaque triangles and triangles that miss pixel centres. Leave `UseDepthQuad` off for this test. Check distant scenery and thin edges for holes or flicker. |
 
 ## Running in 86Box
 
