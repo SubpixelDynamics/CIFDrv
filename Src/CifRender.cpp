@@ -2767,6 +2767,9 @@ void UCIFRenderDevice::Draw2DLine( FSceneNode* Frame, FPlane Color, DWORD LineFl
         unguard;
 }
 
+// UT and Deus Ex store the actor's RendMap at different offsets. Inherit
+// the host engine's projection code, which calls our virtual Draw2DLine.
+#if !defined(CIFDRV_ENGINE_UT)
 void UCIFRenderDevice::Draw3DLine( FSceneNode* Frame, FPlane Color, DWORD LineFlags, FVector P1, FVector P2 )
 {
         guard(UCIFRenderDevice::Draw3DLine);
@@ -2795,6 +2798,8 @@ void UCIFRenderDevice::Draw3DLine( FSceneNode* Frame, FPlane Color, DWORD LineFl
         }
         unguard;
 }
+
+#endif
 
 void UCIFRenderDevice::Draw2DPoint( FSceneNode* Frame, FPlane Color, DWORD LineFlags, FLOAT X1, FLOAT Y1, FLOAT X2, FLOAT Y2, FLOAT Z )
 {

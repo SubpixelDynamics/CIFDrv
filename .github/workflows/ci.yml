@@ -94,7 +94,7 @@ jobs:
             renderer/Release226/CIFDrv.int
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: CIFDrv-UT432
+          name: CIFDrv-UT432-DeusEx
           if-no-files-found: error
           path: |
             renderer/ReleaseUT/CIFDrv.dll
@@ -121,11 +121,11 @@ jobs:
             echo "Release $tag already exists."
             exit 0
           fi
-          for package in CIFDrv-Unreal225 CIFDrv-Unreal226 CIFDrv-UT432; do
+          for package in CIFDrv-Unreal225 CIFDrv-Unreal226 CIFDrv-UT432-DeusEx; do
             gh run download "$GITHUB_RUN_ID" --name "$package" --dir "$package"
             (cd "$package" && zip -q -X "../$package-$tag.zip" CIFDrv.dll CIFDrv.int)
           done
           sha256sum *.zip > SHA256SUMS.txt
           gh release create "$tag" *.zip SHA256SUMS.txt \
             --target "$GITHUB_SHA" --title "CIFDrv main build $GITHUB_RUN_NUMBER" \
-            --notes "Use Unreal225 for original Unreal 225f (experimental), Unreal226 for Unreal Gold 226 or 226f, and UT432 for Unreal Tournament. Copy both files into System. UT precaching is experimental. Built from $GITHUB_SHA."
+            --notes "Use Unreal225 for original Unreal 225f (experimental), Unreal226 for Unreal Gold 226 or 226f, and UT432-DeusEx for Unreal Tournament 432/436 or retail Deus Ex 1.002f (experimental). Copy both files into System. Use VQ textures on 4 MB cards. UT precaching is experimental. See the [installation guide](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/README.md#installation) for game settings. Built from $GITHUB_SHA."

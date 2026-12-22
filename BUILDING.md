@@ -44,7 +44,9 @@ This verifies both manifests, runs `BUILD.BAT` and repeats the tests on VC6.
 For a conventional VC6 installation without those manifests, run `BUILD.BAT`
 directly from this directory with CIFVSDIR pointing to the parent of VC98.
 The output folders are `Release225` for 225f, `Release226` for 226f and Gold,
-and `ReleaseUT` for Unreal Tournament.
+and `ReleaseUT` for both Unreal Tournament and retail Deus Ex 1.002f.
+The shared DLL uses the UT432 SDK and inherits the host engine's 3D line
+projection because the games store the actor's render mode at different offsets.
 
 ## GitHub Actions
 

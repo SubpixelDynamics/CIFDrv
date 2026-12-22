@@ -1,20 +1,23 @@
 # CIFDrv
 
-CIFDrv lets you play Unreal and Unreal Tournament on an ATI Rage Pro under
-Windows 98. It uses DirectDraw and ATI 3D CIF for 16-bit fullscreen rendering.
+CIFDrv lets you play Unreal, Unreal Tournament and the original Deus Ex on
+an ATI Rage Pro under Windows 98. It uses DirectDraw and ATI 3D CIF for
+16-bit fullscreen rendering.
 You need an ATI driver that provides `ATI3DCIF.DLL`.
 
 ## Download
 
 Choose the ZIP for your game from the [latest release](https://github.com/SubpixelDynamics/CIFDrv/releases/latest).
-All three ZIPs contain files with the same names. The DLLs are game-specific.
+Unreal Tournament and Deus Ex share one DLL. All three ZIPs contain files
+with the same names, so check the ZIP name before extracting.
 The release includes `SHA256SUMS.txt` for checking the downloads.
 
 | Game | ZIP name starts with | Configuration file |
 | --- | --- | --- |
 | Original Unreal 225f (experimental) | `CIFDrv-Unreal225-` | `System\Unreal.ini` |
 | Unreal Gold 226 or original Unreal 226f | `CIFDrv-Unreal226-` | `System\Unreal.ini` |
-| Unreal Tournament (UT99) 432 or 436 | `CIFDrv-UT432-` | `System\UnrealTournament.ini` |
+| Unreal Tournament (UT99) 432 or 436 | `CIFDrv-UT432-DeusEx-` | `System\UnrealTournament.ini` |
+| Original Deus Ex 1.002f (experimental) | `CIFDrv-UT432-DeusEx-` | `System\DeusEx.ini` |
 
 > [!WARNING]
 > Use the **Unreal225** ZIP for 225f. The Unreal226 DLL can crash 225f before
@@ -26,15 +29,16 @@ The release includes `SHA256SUMS.txt` for checking the downloads.
 1. Close the game. Back up the configuration file listed above and any existing
    `CIFDrv.dll` and `CIFDrv.int` files.
 2. Extract `CIFDrv.dll` and `CIFDrv.int` into the game's `System` folder, beside
-   `Unreal.exe` or `UnrealTournament.exe`. Leave `ATI3DCIF.DLL` in place.
+   `Unreal.exe`, `UnrealTournament.exe` or `DeusEx.exe`. Leave `ATI3DCIF.DLL` in place.
 3. **On a 4 MB Rage Pro, use [UVQConv](https://github.com/SubpixelDynamics/UVQConv/releases/latest)
    to compress the textures before starting the game.** Follow the
    [VQ texture compression steps](#vq-texture-compression) for each game
    you install, then return here.
 4. Open the configuration file and apply the settings for your game below.
    Update keys in their existing sections. Add a section only if it is missing.
-5. Save the file and start the game. Open the game console and enter
-   `CIFSTATS`. A line beginning with `CIFDrv: frame=` confirms the renderer is active.
+5. Save the file and start the game. Look for `CIFDrv: CIF runtime ready` in
+   the game log. If you have console access, enter `CIFSTATS` and look for
+   a line beginning with `CIFDrv: frame=`.
 
 ### Unreal 225f, Unreal 226f and Unreal Gold 226
 
@@ -79,9 +83,43 @@ MaxTextureCacheMB=3
 UsePrecache=1
 ```
 
+### Deus Ex 1.002f (experimental)
+
+Use the **UT432-DeusEx** ZIP and edit `System\DeusEx.ini`. These settings
+worked in Training and on Liberty Island in 86Box with Windows 98 and a
+4 MB Rage Pro. Physical hardware and other Deus Ex versions are unverified.
+
+```ini
+[Engine.Engine]
+GameRenderDevice=CIFDrv.CIFRenderDevice
+RenderDevice=CIFDrv.CIFRenderDevice
+
+[WinDrv.WindowsClient]
+StartupFullscreen=True
+FullscreenColorBits=16
+FullscreenViewportX=640
+FullscreenViewportY=480
+
+[CIFDrv.CIFRenderDevice]
+NoVQ=0
+VQPlace=1
+MaxTextureCacheMB=2
+UsePrecache=0
+```
+
+Start the game normally. Passing a mission map directly to `DeusEx.exe`
+can cause a `LoadURL` crash before CIFDrv loads. To launch a specific map,
+create `System\Map.txt` containing `open 00_Training.dx` or
+`open 01_NYC_UNATCOIsland.dx`. Run this command from `System` to open the
+map after the game initializes.
+
+```bat
+DeusEx.exe DX.dx -hax0r EXEC=Map.txt
+```
+
 ## VQ texture compression
 
-**Required on a 4 MB Rage Pro for both Unreal and Unreal Tournament.**
+**Required on a 4 MB Rage Pro for all three games.**
 CIFDrv uses the original texture when a matching `.VQT` file is missing.
 Too many uncompressed textures can exhaust video memory and cause missing
 or flashing textures.
@@ -94,6 +132,7 @@ or flashing textures.
    ```bat
    UVQCONV-WIN10.BAT "D:\Games\UnrealGold"
    UVQCONV-WIN10.BAT "D:\Games\Unreal Tournament"
+   UVQCONV-WIN10.BAT "D:\Games\DeusEx"
    ```
 
 3. Check the conversion summary and review `System\UVQConv.log` for errors.

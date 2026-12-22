@@ -128,7 +128,7 @@ if exist CifTextureCache.obj del CifTextureCache.obj
 echo Release226\CIFDrv.dll built OK.
 
 echo ============================================================================
-echo  Building ReleaseUT\CIFDrv.dll for Unreal Tournament
+echo  Building ReleaseUT\CIFDrv.dll for UT and Deus Ex
 echo ============================================================================
 if exist ReleaseUT\CIFDrv.dll del ReleaseUT\CIFDrv.dll
 echo Compiling Src\CIFDrv.cpp ...
@@ -162,7 +162,7 @@ set CIFDONE=1
 echo ============================================================================
 echo  BUILD COMPLETE.
 echo  Choose Release225 for Unreal 225f, Release226 for Unreal 226,
-echo  or ReleaseUT for Unreal Tournament. Copy CIFDrv.dll and CIFDrv.int
+echo  or ReleaseUT for UT and Deus Ex. Copy CIFDrv.dll and CIFDrv.int
 echo  from that directory into the game's System directory.
 echo  See README.md for the exact steps.
 echo ============================================================================
@@ -180,7 +180,7 @@ goto end
 
 :failut
 echo.
-echo BUILD FAILED in the Unreal Tournament build.  Read the compiler or
+echo BUILD FAILED in the UT and Deus Ex build.  Read the compiler or
 echo linker message printed above this line.  See BUILDING.md for build requirements.
 goto end
 
