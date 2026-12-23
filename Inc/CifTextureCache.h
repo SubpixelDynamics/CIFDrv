@@ -205,6 +205,7 @@ private:
         struct FPrecacheStats
         {
                 INT Requests, Resident, Skipped, Missing, Full, Uploaded, Failed, Reported, ReleaseErrors;
+                INT Probes, Limited;
                 C3D_BOOL Paused;
         } Warm;
         C3D_BOOL ReleaseHandles( FCifTexture* Tex );
@@ -284,7 +285,6 @@ private:
         // <key>.VQT, and fill the staged request (CPU only - safe
         // mid-frame).
         C3D_BOOL     StageTextureVQ( FCifStaged* S, FTextureInfo* Info, C3D_BOOL Masked );
-        C3D_BOOL     TileStagedVQ( FCifStaged* S );   // 2.3.6: Knight-demo tiling
         INT          VQMissBucket( const TCHAR* Key ) const;
         C3D_BOOL     FindVQMiss( const TCHAR* Key, INT Bucket ) const;
         void         RememberVQMiss( const TCHAR* Key );

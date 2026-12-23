@@ -1152,12 +1152,14 @@ static void CifCodebook1555To565( BYTE* CB )
         }
 }
 
+static void CifTileMap8( BYTE* Dst, const BYTE* Src, DWORD LinW, DWORD LinH );
+
 static C3D_BOOL CifLoadVQT( const char* Filename, BYTE* CodebookOut,
                             INT* NumLevels, INT* TexelW, INT* TexelH,
                             DWORD* LevelOffsets, DWORD* LevelBytes,
                             BYTE** DataOut, DWORD* DataBytes,
                             INT* Reason, INT KeepMips, INT WantW = 0, INT WantH = 0,
-                            C3D_BOOL* HasMask = NULL )
+                            C3D_BOOL* HasMask = NULL, C3D_BOOL* Tiled = NULL )
 {
         *Reason = 0;
         HANDLE H = CreateFileA( Filename, GENERIC_READ, FILE_SHARE_READ, NULL,
@@ -1263,6 +1265,10 @@ static C3D_BOOL CifLoadVQT( const char* Filename, BYTE* CodebookOut,
                         }
                         if( First == Levels )
                         {
+                                // Report the validated source chain without accepting a wrong mip.
+                                *TexelW = (INT)(W << First);
+                                *TexelH = (INT)(Hh << First);
+                                *NumLevels = Levels;
                                 *Reason = 9; // stale sidecar or missing requested mip
                                 break;
                         }
@@ -1283,11 +1289,18 @@ static C3D_BOOL CifLoadVQT( const char* Filename, BYTE* CodebookOut,
                         *Reason = 5;    // index-map allocation
                         break;
                 }
+                // One layout flag covers every registered mip. Write directly
+                // from the validated file into the final staging allocation.
+                if( Tiled )
+                        *Tiled = (W >> (Levels-1)) >= 16 && (Hh >> (Levels-1)) >= 16;
                 appMemzero( Data, Aligned );
                 for( L = 0; L < Levels; L++ )
                 {
                         LevelOffsets[L] = Run;
-                        appMemcpy( Data + Run, Buf + Off, LevelBytes[L] );
+                        if( Tiled && *Tiled )
+                                CifTileMap8( Data + Run, Buf + Off, W >> (L+1), Hh >> (L+1) );
+                        else
+                                appMemcpy( Data + Run, Buf + Off, LevelBytes[L] );
                         Run += CifAlignUp( LevelBytes[L] );
                         Off += LevelBytes[L];
                 }
@@ -1391,6 +1404,7 @@ static DWORD CifTileLog2( DWORD V )
 // both are exactly LinW*LinH bytes (VQ index maps are pow2 x pow2).
 static void CifTileMap8( BYTE* Dst, const BYTE* Src, DWORD LinW, DWORD LinH )
 {
+    if( !GCifTileTablesReady ) CifTileTablesInit();
     DWORD LogW       = CifTileLog2( LinW );
     DWORD LogH       = CifTileLog2( LinH );
     DWORD LogSide    = (LogW < LogH) ? LogW : LogH;
@@ -1487,46 +1501,6 @@ void FCifTextureCache::RememberVQMiss( const TCHAR* Key )
         VQMissNext = (Index+1) % MAX_VQ_MISS;
 }
 
-// 2.3.6: tile every level of a staged VQ texture that will be REGISTERED
-// (VQMips=0 default: level 0 only; VQMips=1: every level - but a chain with
-// a level smaller than 16 index bytes stays LINEAR entirely, because the
-// TMAP tiling flag is per-texture and a half-tiled chain is garbage).
-// Pure CPU work on the staged system-RAM buffer - safe inside the frame.
-C3D_BOOL FCifTextureCache::TileStagedVQ( FCifStaged* S )
-{
-    if( !S->Texels || !S->bVQ || !S->NumLevels || !S->MaxMapXSizeLg2 || !S->MaxMapYSizeLg2 )
-        return 0;
-    if( !GCifTileTablesReady )
-        CifTileTablesInit();
-    // Validate the entire chain before modifying any level. A small
-    // tail or allocation failure must leave the linear layout intact.
-    INT L;
-    for( L=0; L<S->NumLevels; L++ )
-    {
-        if( S->MaxMapXSizeLg2 < (C3D_UINT32)(L+4) ||
-            S->MaxMapYSizeLg2 < (C3D_UINT32)(L+4) )
-            return 0;
-        DWORD IW = 1u << (S->MaxMapXSizeLg2 - 1 - L);
-        DWORD IH = 1u << (S->MaxMapYSizeLg2 - 1 - L);
-        if( IW * IH != S->LevelBytes[L] )
-            return 0;
-    }
-    BYTE* Scratch = (BYTE*) appMalloc( S->LevelBytes[0], TEXT("CIFDrv_VQTile") );
-    if( !Scratch )
-        return 0;
-    for( L=0; L<S->NumLevels; L++ )
-    {
-        DWORD W = 1u << (S->MaxMapXSizeLg2 - 1 - L);
-        DWORD H = 1u << (S->MaxMapYSizeLg2 - 1 - L);
-        BYTE* Map = (BYTE*)S->Texels + S->LevelOffset[L];
-        CifTileMap8( Scratch, Map, W, H );
-        appMemcpy( Map, Scratch, W*H );
-    }
-    appFree( Scratch );
-    S->bTiled = 1;
-    return 1;
-}
-
 // Try to stage the engine texture from its UVQConv .VQT file.  CPU-only
 // (no DDraw lock, no CIF call) - safe inside the 3D rendering state.
 // Returns 0 when the file is missing/invalid (caller falls back to the
@@ -1597,16 +1571,23 @@ C3D_BOOL FCifTextureCache::StageTextureVQ( FCifStaged* S, FTextureInfo* Info, C3
         DWORD DataBytes = 0;
         INT   LoadReason = 0;
         C3D_BOOL HasMask = 0;
+        S->bTiled = 0;
         FMipmapBase* Base = Info->NumMips > 0 ? Info->Mips[0] : NULL;
         INT WantW = Base ? Base->USize : Info->USize;
         INT WantH = Base ? Base->VSize : Info->VSize;
         if( !CifLoadVQT( AnsiPath, S->Codebook, &NumLevels, &TW, &TH,
-                         S->LevelOffset, S->LevelBytes, &Data, &DataBytes, &LoadReason, VQMips, WantW, WantH, &HasMask ) )
+                         S->LevelOffset, S->LevelBytes, &Data, &DataBytes, &LoadReason, VQMips, WantW, WantH, &HasMask,
+                         VQTile ? &S->bTiled : NULL ) )
         {
                 VQLoadFails++;
                 static INT LoadLogged = 0;
                 if( LoadLogged++ < 8 )
+                {
+                    if( LoadReason == 9 )
+                        debugf( NAME_Log, TEXT("CIFDrv VQ: '%s' mip mismatch (reason 9): requested=%ix%i file=%ix%i levels=%i"), Path, WantW, WantH, TW, TH, NumLevels );
+                    else
                         debugf( NAME_Error, TEXT("CIFDrv VQ: '%s' rejected by the container validator (reason %i)"), Path, (INT) LoadReason );
+                }
                 appFree( S->Codebook );
                 S->Codebook = NULL;
                 if( LoadReason <= 4 )
@@ -1668,12 +1649,6 @@ C3D_BOOL FCifTextureCache::StageTextureVQ( FCifStaged* S, FTextureInfo* Info, C3
         S->bUseChroma      = HasMask;
         S->bClampS         = (Info->UClamp > 0 && Info->UClamp < Info->USize) ? 1 : 0;
         S->bClampT         = (Info->VClamp > 0 && Info->VClamp < Info->VSize) ? 1 : 0;
-        // 2.3.6: the Knight-demo address-tiling recipe (VQTile=1 default).
-        // TileStagedVQ() tiles every REGISTERED level in place and sets bTiled;
-        // on any failure the texture stays linear (the 2.3.5 recipe).
-        S->bTiled = 0;
-        if( VQTile )
-                TileStagedVQ( S );
         static INT VQLogged = 0;
         if( LogSpam && VQLogged++ < 8 )
                 debugf( NAME_Log, TEXT("CIFDrv: VQ texture '%s' staged (%i levels, %iK index data, arena block %iK, %s%s)"),
@@ -2102,10 +2077,14 @@ C3D_BOOL FCifTextureCache::RegisterStaged( FCifStaged* S, FCifTexture* Replace )
         LPDIRECTDRAWSURFACE PlacedSurf[cu32MAX_TMAP_LEV];
         void* PlacedPtr[cu32MAX_TMAP_LEV];
         void* Locked = NULL;
-        appMemzero( PlacedSurf, sizeof(PlacedSurf) );
-        appMemzero( PlacedPtr, sizeof(PlacedPtr) );
-        if( S->bVQ && VQPlace )
+        // The shared arena needs no per-level surface bookkeeping. Skip
+        // placement entirely if the last index map would be below 2x2.
+        if( S->bVQ && VQPlace
+        &&  S->MaxMapXSizeLg2 >= (C3D_UINT32)(S->NumLevels + 1)
+        &&  S->MaxMapYSizeLg2 >= (C3D_UINT32)(S->NumLevels + 1) )
         {
+                appMemzero( PlacedSurf, sizeof(PlacedSurf) );
+                appMemzero( PlacedPtr, sizeof(PlacedPtr) );
                 bPlaced = 1;
                 INT PL = 0;
                 for( PL=0; PL<S->NumLevels; PL++ )
@@ -2468,11 +2447,12 @@ void FCifTextureCache::ReportPrecache()
 {
         if( Warm.Reported != Warm.Requests )
         {
-                debugf( NAME_Log, TEXT("CIFDrv UT precache totals: requests=%i resident=%i skipped=%i noVQ=%i full=%i uploaded=%i failed=%i releaseErrors=%i liveK=%i staged=%i"),
+                debugf( NAME_Log, TEXT("CIFDrv UT precache totals: requests=%i resident=%i skipped=%i noVQ=%i full=%i uploaded=%i failed=%i releaseErrors=%i liveK=%i staged=%i limited=%i"),
                         Warm.Requests, Warm.Resident, Warm.Skipped, Warm.Missing, Warm.Full,
-                        Warm.Uploaded, Warm.Failed, Warm.ReleaseErrors, TotalBytes/1024, StagedCount );
+                        Warm.Uploaded, Warm.Failed, Warm.ReleaseErrors, TotalBytes/1024, StagedCount, Warm.Limited );
                 Warm.Reported = Warm.Requests;
         }
+        Warm.Probes = 0;
         Warm.Paused = 0;
 }
 
@@ -2492,12 +2472,24 @@ void FCifTextureCache::Precache( FTextureInfo* Info, C3D_BOOL Masked )
                 ++Warm.Resident;
                 return;
         }
-        DWORD Budget = MaxCacheMB > 0 ? (DWORD)MaxCacheMB * 1048576u : ArenaBytes;
+        // A single menu can request thousands of textures before the next Lock.
+        // Keep half the effective cache for demand draws and bound disk probes
+        // even when every file is missing or too large for the remaining space.
+        DWORD Budget = ArenaBytes;
+        if( MaxCacheMB > 0 && (DWORD)MaxCacheMB * 1048576u < Budget )
+                Budget = (DWORD)MaxCacheMB * 1048576u;
+        Budget /= 2;
         if( NumTextures >= MaxTextures || (DWORD)TotalBytes >= Budget || !NumRanges )
         {
                 ++Warm.Full;
                 return;
         }
+        if( Warm.Probes >= 64 )
+        {
+                ++Warm.Limited;
+                return;
+        }
+        ++Warm.Probes;
         if( LogSpam || Warm.Requests == 1 || !(Warm.Requests & 63) )
                 debugf( NAME_Log, TEXT("CIFDrv UT precache request=%i cache=%i format=%i size=%ix%i mask=%i liveK=%i"),
                         Warm.Requests, (INT)Info->CacheID, (INT)Info->Format, Info->USize,

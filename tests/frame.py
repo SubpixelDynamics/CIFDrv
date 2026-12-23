@@ -112,7 +112,7 @@ struct UCIFRenderDevice {
  int Recording; C3D_EC QueueCommand(INT,DWORD,const C3D_VTCF*); int bFrameActive,bFrameDrawn,bHasZBuffer,FlipZ,FlipY,SizeX,SizeY,Presented,StatCifErrs,UseDither;
  int RenderBeginFails,FrameCounter,hRC,SubmitSerial,ZClearSerial,LockBackFails;
  int StatSurfs,StatPolys,StatTexSwitches,StatBatches,BatchNumTris,BatchMaxTris;
- int SupportsFogMaps,StatFogMaps,WorldLightFloor,VQModulate,UseMipmaps,UseBilinear,UseLightmaps,MaskTexop;
+ int SupportsFogMaps,StatFogMaps,WorldLightFloor,VQModulate,UseMipmaps,UseBilinear,UseLightmaps;
  C3D_VTCF Verts[CIF_MAX_VERTS],*BatchVerts;
  void** BatchPtrs;
  FCifTexture tex;

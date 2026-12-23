@@ -1,3 +1,6 @@
+[Public]
+Preferences=(Caption="ATI 3D CIF",Parent="Advanced Options",Class=CIFDrv.CIFRenderDevice,Immediate=False)
+
 [Language]
 Language=English
 
@@ -5,53 +8,17 @@ Language=English
 ClassCaption=ATI 3D CIF (Rage Pro)
 Description=ATI 3D CIF renderer. Use the matching DLL for Unreal 225f, Unreal 226 or UT/Deus Ex. Requires an installed ATI CIF driver. Use 16-bit fullscreen.
 
-[CIFDrv.CIFRenderDevice.NoVQ]
-Caption=Disable VQ textures
-Description=Ignore .VQT files and upload textures in the display pixel format. Useful when diagnosing black textures.
-
-[CIFDrv.CIFRenderDevice.VQMips]
-Caption=VQ mip chains (experiment)
-Description=Register multiple VQ levels when present. The default uses a single level.
-
 [CIFDrv.CIFRenderDevice.UseBilinear]
 Caption=Use bilinear filtering
 Description=Smooth magnified textures. Disabled by default.
 
 [CIFDrv.CIFRenderDevice.UseMipmaps]
-Caption=Use mipmaps
-Description=Upload engine mip chains and let the hardware mip-filter. Reduces distant-surface shimmer; costs texture memory.
-
-[CIFDrv.CIFRenderDevice.UsePrecache]
-Caption=Use precaching
-Description=In UT432, upload matching VQ textures when space is available. Disable to defer uploads until first use.
-
-[CIFDrv.CIFRenderDevice.UseVSync]
-Caption=Use vsync
-Description=Wait for vertical blank when flipping. Some drivers ignore the off setting.
-
-[CIFDrv.CIFRenderDevice.UseVisibilityCulling]
-Caption=Conservative visibility culling
-Description=Skip hidden opaque triangles and triangles between pixel centres. Experimental. Default off.
-
-[CIFDrv.CIFRenderDevice.UseQuadLists]
-Caption=Experimental quad lists
-Description=Submit tiles as four vertices per quad. Default off.
-
-[CIFDrv.CIFRenderDevice.UseDepthRanges]
-Caption=Use separate depth ranges
-Description=Avoid a mid-frame depth clear when the scene depths fit. Experimental. Default off.
-
-[CIFDrv.CIFRenderDevice.UseDepthQuad]
-Caption=Experimental depth clear
-Description=Clear depth between scenes with a blended quad. Disable if you see colour or depth errors. Default off.
-
-[CIFDrv.CIFRenderDevice.EarlyColorClear]
-Caption=Start colour clear early
-Description=Start clearing the back buffer before recording geometry. Default off.
+Caption=Use non-VQ mipmaps
+Description=Upload engine mip chains and let the hardware mip-filter. Reduces distant-surface shimmer and costs texture memory.
 
 [CIFDrv.CIFRenderDevice.UseBlitPresent]
 Caption=Copy frames to the screen
-Description=Use a DirectDraw blit instead of flipping. May cause tearing and use more video memory bandwidth. Default off.
+Description=Use a DirectDraw blit instead of flipping. May cause tearing and use more video memory bandwidth. Default on.
 
 [CIFDrv.CIFRenderDevice.UseDither]
 Caption=Use dithering
@@ -61,50 +28,14 @@ Description=CIF dithering state (C3D_ERS_DITHER_EN). Softens 16bpp color banding
 Caption=Use lightmaps
 Description=Sample the engine's lightmaps per-vertex on the CPU (Gouraud lighting). Off = full-brightness world geometry.
 
-[CIFDrv.CIFRenderDevice.FlipZ]
-Caption=Flip depth range
-Description=Debug knob: invert the z-buffer range if occlusion looks reversed on your ati3dcif.dll build.
-
-[CIFDrv.CIFRenderDevice.FlipY]
-Caption=Flip vertical
-Description=Debug knob: flip screen Y if the image renders upside down.
-
 [CIFDrv.CIFRenderDevice.MaxTextureCacheMB]
 Caption=Texture cache (MB)
 Description=Texture budget in MB. The default is 2. Zero disables the soft limit and starts with a 2 MB arena.
 
-[CIFDrv.CIFRenderDevice.VQPlace]
-Caption=Separate VQ surfaces
-Description=Use separate texture surfaces when available. Disable to use the shared arena.
-
 [CIFDrv.CIFRenderDevice.VQTile]
 Caption=Tile VQ index maps
-Description=Apply the experimental tiled layout to eligible VQ textures.
-
-[CIFDrv.CIFRenderDevice.VQModulate]
-Caption=Modulate VQ textures
-Description=Apply vertex colours and lighting to VQ textures.
+Description=Tile eligible VQ textures for the Rage Pro. Disable if textures look scrambled.
 
 [CIFDrv.CIFRenderDevice.WorldLightFloor]
 Caption=World light floor
-Description=Percentage of unlit colour retained on lightmapped world surfaces, from 0 to 100. Default 35.
-
-[CIFDrv.CIFRenderDevice.ProfileCycles]
-Caption=Profile renderer cycles
-Description=Report exclusive CPU cycles per frame using RDTSC. Uses the statistics interval. Default off.
-
-[CIFDrv.CIFRenderDevice.LogStats]
-Caption=Log statistics
-Description=Write periodic renderer counters to the game log.
-
-[CIFDrv.CIFRenderDevice.LogStatsInterval]
-Caption=Statistics interval
-Description=Frames between statistics reports. Default 64.
-
-[CIFDrv.CIFRenderDevice.LogSpam]
-Caption=Verbose texture logging
-Description=Log individual texture requests for troubleshooting.
-
-[CIFDrv.CIFRenderDevice.MaskTexop]
-Caption=Masked texture operations
-Description=Use alpha masking or colour keying on masked surfaces.
+Description=Percentage of unlit colour retained on lightmapped world surfaces, from 0 to 100. Default 1.

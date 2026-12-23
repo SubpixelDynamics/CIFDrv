@@ -65,11 +65,12 @@ struct Config {
 } config,*GConfig=&config;
 '''+frame['cut']('static void CifCfgBool','UBOOL UCIFRenderDevice::SetRes')+r'''
 int main(){
+ const int Enabled=1;
  int UseLightmaps,NoVQ,VQMips,VQModulate,WorldLightFloor;
  for(int j=0;j<4;j++){
   config.supplied=j;config.level=j==1?0:(j==2?-1:101);
 '''+init+reads+r'''
-  if(!j)assert(UseLightmaps==1 && VQModulate==1 && WorldLightFloor==35);
+  if(!j)assert(UseLightmaps==1 && VQModulate==1 && WorldLightFloor==1);
   else assert(!UseLightmaps && !VQModulate && WorldLightFloor==(j==3?100:0));
  }
  printf("Lighting defaults, explicit zero and range checks passed.\n");

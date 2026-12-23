@@ -209,16 +209,19 @@ int main(){
                 offsets,sizes,&data,&bytes,&reason,chain));
         assert(w==64 && h==64 && sizes[0]==1024 && count==(chain?4:1));
         assert(bytes==(chain?1376:1024));
+        BYTE original[1376];memcpy(original,data,bytes);free(data);
+        C3D_BOOL tiled=0;
+        assert(CifLoadVQT("tests/Synthetic.Patch.VQT",book,&count,&w,&h,
+                offsets,sizes,&data,&bytes,&reason,chain,0,0,NULL,&tiled));
         if(chain){
-            FCifStaged mips;
-            c.VQMips=1;
-            mips.bVQ=1;mips.MaxMapXSizeLg2=mips.MaxMapYSizeLg2=6;
-            mips.NumLevels=count;mips.Texels=(WORD*)data;
-            memcpy(mips.LevelOffset,offsets,sizeof(offsets));
-            memcpy(mips.LevelBytes,sizes,sizeof(sizes));
-            BYTE original[1376];memcpy(original,data,bytes);
-            assert(!c.TileStagedVQ(&mips) && !memcmp(data,original,bytes));
-        }else free(data);
+            // Its last mip is only 8x8. All four levels must remain linear.
+            assert(!tiled && !memcmp(data,original,bytes));
+        }else{
+            BYTE reference[1024];
+            CifTileMap8(reference,original,32,32);
+            assert(tiled && !memcmp(data,reference,1024));
+        }
+        free(data);
     }
     const char* file="tests/Synthetic.Patch.VQT";
     C3D_BOOL mask=1;
@@ -227,8 +230,16 @@ int main(){
     FILE* src=fopen(file,"rb"); assert(src);
     BYTE expected[256];fseek(src,2068+1024,SEEK_SET);
     assert(fread(expected,1,256,src)==256 && !memcmp(data,expected,256));fclose(src);free(data);
+    C3D_BOOL selectedTiled=0;
+    BYTE selectedReference[256];
+    CifTileMap8(selectedReference,expected,16,16);
+    assert(CifLoadVQT(file,book,&count,&w,&h,offsets,sizes,&data,&bytes,&reason,0,32,32,&mask,&selectedTiled));
+    assert(selectedTiled && count==1 && w==32 && h==32 && bytes==256);
+    assert(!memcmp(data,selectedReference,256));
+    free(data);
     assert(!CifLoadVQT(file,book,&count,&w,&h,offsets,sizes,&data,&bytes,&reason,0,32,16,&mask) && reason==9);
     assert(c.Init(1,0,0,0,0,&dd,C3D_EPF_RGB1555,NULL,NULL));
+    assert(w==64 && h==64 && count==4);
     // Force two keys into one bucket, then evict the older one.
     char collision[40];
     for(int x=0;x<10000;x++){
@@ -315,6 +326,21 @@ int main(){
     for(int request=0;request<256;request++){f.CacheID++;c.Precache(&f,0);}
     assert(c.Warm.Full==256 && regs==1 && !c.GetStagedCount() && !c.GetRegisterFailures());
     c.Release(reserved,1048576-32);
+    // A long run of unsuitable textures must stop before more VQT reads.
+    c.ReportPrecache();
+    int probes=c.GetVQLookups();
+    for(int miss=0;miss<1108;miss++)c.Precache(&f,1);
+    assert(c.GetVQLookups()-probes==64 && c.Warm.Limited==1044 && regs==1);
+    c.ReportPrecache();
+    int savedBytes=c.TotalBytes;
+    c.TotalBytes=c.GetArenaBytes()/2;
+    probes=c.GetVQLookups();
+    c.Precache(&f,0);
+    assert(c.GetVQLookups()==probes && !c.Warm.Probes);
+    c.TotalBytes-=16;
+    c.Precache(&f,0);
+    assert(c.Warm.Probes==1 && regs==1 && !c.Find(f.CacheID));
+    c.TotalBytes=savedBytes;
     failReg=true;c.Precache(&f,0);failReg=false;
     c.Precache(&f,0);assert(c.Warm.Failed==1 && !c.GetStagedCount() && regs==1);
     c.ReportPrecache();c.Precache(&f,0);assert(regs==2);

@@ -11,8 +11,13 @@ root = Path(__file__).resolve().parents[1]
 header = (root / "Inc/CIFDrv.h").read_text(encoding="latin1")
 options = re.findall(r'new\(GetClass\(\),TEXT\("(\w+)"\)', header)
 messages = (root / "CIFDrv.int").read_text(encoding="latin1")
-if not options:
-    raise SystemExit("No renderer settings found")
+page = 'Preferences=(Caption="ATI 3D CIF",Parent="Advanced Options",Class=CIFDrv.CIFRenderDevice,Immediate=False)'
+if messages.count(page) != 1:
+    raise SystemExit("Missing or duplicate Advanced Options page")
+visible = {"UseBilinear", "UseMipmaps", "UseBlitPresent", "UseDither",
+           "UseLightmaps", "MaxTextureCacheMB", "VQTile", "WorldLightFloor"}
+if set(options) != visible or len(options) != len(visible):
+    raise SystemExit(f"Unexpected renderer settings: {options}")
 for option in options:
     section = f"[CIFDrv.CIFRenderDevice.{option}]"
     if messages.count(section) != 1:

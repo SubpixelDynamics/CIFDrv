@@ -5,7 +5,8 @@ r=Path('Src/CifRender.cpp').read_text('latin1')
 dd=Path('Src/CifDDraw.cpp').read_text('latin1')
 fill=dd[dd.index('C3D_BOOL FCifDDraw::ColorFill('):dd.index('C3D_BOOL FCifDDraw::DepthFillZ(')]
 present=dd[dd.index('C3D_BOOL FCifDDraw::Present('):dd.index('C3D_BOOL FCifDDraw::Recover()')]
-assert 'UseBlitPresent     = 0;' in r
+assert 'SetOptionDefaults( 1 );' in r
+assert 'UseBlitPresent     = Enabled;' in r
 assert r.index('CifCfgBool( TEXT("UseBlitPresent")') < r.index('if( !InitHardware( NewX, NewY ) )')
 i=r.index('void UCIFRenderDevice::Unlock( UBOOL Blit )')
 code='''#include <assert.h>

@@ -47,12 +47,21 @@ void UCIFRenderDevice::CifRenderList(C3D_VLIST v,int n){
  draws++;
 }
 '''+s[s.index('int main(){'):s.index(' d.ClearZ(&frame);')]+r'''
+ // Switching between masked formats and opaque draws must reset the texel operation.
+ d.SetPolyBlend(&d.tex,PF_Masked);
+ assert(d.State.TexOp==C3D_ETEXOP_CHROMAKEY);
+ d.tex.bVQ=0;
+ d.SetPolyBlend(&d.tex,PF_Masked);
+ assert(d.State.TexOp==C3D_ETEXOP_ALPHA_MASK);
+ d.SetPolyBlend(&d.tex,0);
+ assert(d.State.TexOp==C3D_ETEXOP_NONE);
+ d.tex.bVQ=1;
  BYTE bgra[]={10,20,60,64};
  FMipmapBase mip={1,1,bgra};
  FTextureInfo fog={1,1,1,1};
  fog.Format=TEXF_RGBA7;fog.NumMips=1;fog.Mips[0]=&mip;
  surface.FogMap=&fog;
- d.SupportsFogMaps=d.VQModulate=d.MaskTexop=1;d.WorldLightFloor=35;
+ d.SupportsFogMaps=d.VQModulate=1;d.WorldLightFloor=35;
  FColor maxColor={32,128,64,255};ti.MaxColor=&maxColor;
  for(int i=0;i<6;i++){
   if(i==2)d.SupportsFogMaps=0;

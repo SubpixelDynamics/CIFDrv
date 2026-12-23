@@ -3,7 +3,8 @@ Experimental UT precaching. UT 436 reached the CTF-Coret pre-match screen in 86B
 
 Close UT and back up System/CIFDrv.dll and CIFDrv.int. Copy both new files
 into UT's System directory. Keep the existing VQT files and ATI3DCIF.DLL.
-Use this build only for Unreal Tournament. Restore both backups to roll back.
+The same DLL also supports retail Deus Ex 1.002f experimentally.
+Restore both backups to roll back.
 
 Start with the menu configuration reported to work at 400x300.
 Keep resolution and texture files unchanged between runs.
@@ -21,7 +22,19 @@ If it crashes, repeat with UsePrecache=1 and LogSpam=1 for per-request
 details. Save the crash history and last log lines. Verbose logging costs
 time and should stay off for performance comparisons.
 
-Precache uploads only matching preconverted VQ data when space is available.
+For Deus Ex at 640x480, use MaxTextureCacheMB=2 and start with UsePrecache=0.
+For a comparison, enable it, restart and press Esc during the opening logos.
+Save DeusEx.log after the main menu appears.
+
+Precache checks at most 64 eligible uncached requests between frames.
+It stops speculative uploads at half the effective texture cache budget.
+Draws can still use the entire cache. The engine can continue requesting
+textures after the renderer stops loading them.
+
+Reason 9 means none of the VQT mip levels matches the requested dimensions.
+Compare requested and file sizes in the log. Regenerate the VQT from the
+installed game edition if the file is stale. A mismatch affects that request
+only. The renderer can still use a matching level for a later request.
 Missing or unsuitable VQ data falls back at draw time. First use may hitch
 or draw late. Precache never queues retries or evicts existing textures.
 A failed upload pauses further speculative uploads until the next frame.
@@ -29,6 +42,7 @@ Unused speculative entries are first in line for eviction by actual draws.
 
 resident counts existing IDs. skipped includes in-frame, dynamic, paused
 and pending draw cases. noVQ includes unsuitable or missing VQT files.
-full counts capacity refusals. failed counts attempted registration failures.
+full counts capacity refusals. limited counts requests beyond the probe cap.
+failed counts attempted registration failures.
 releaseErrors counts driver release failures. During eviction, affected
 entries stay charged and hidden until cache reset or teardown.

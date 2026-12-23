@@ -26,7 +26,7 @@ static void CifReportCycles( DWORD Frame )
                 P.Average(CZ_Depth), P.Average(CZ_Setup),
                 P.Average(CZ_State), P.Average(CZ_Prim), P.Average(CZ_Begin),
                 P.Average(CZ_End), P.Average(CZ_Flip) );
-        static const TCHAR* Names[CC_Count] = { TEXT("small"), TEXT("large"), TEXT("strip"), TEXT("bind"), TEXT("state"), TEXT("end"), TEXT("register") };
+        static const TCHAR* Names[CC_Count] = { TEXT("small"), TEXT("large"), TEXT("strip"), TEXT("bind"), TEXT("state"), TEXT("end"), TEXT("register"), TEXT("unbind") };
         for( INT i=0; i<CC_Count; i++ )
         {
                 const FCifCallStats& D=P.Detail[i];
@@ -303,29 +303,31 @@ IMPLEMENT_CLASS(UCIFRenderDevice);
         Construction / configuration defaults.  The engine loads actual values from
         [CIFDrv.CIFRenderDevice] in the game .ini (CLASS_Config).
 ---------------------------------------------------------------------------------------*/
-UCIFRenderDevice::UCIFRenderDevice()
+// Advanced Options reads the class defaults before a device exists.
+void UCIFRenderDevice::SetOptionDefaults( BITFIELD Enabled )
 {
-        // Point sampling by default: on a 4 MB Rage Pro, bilinear
-        // magnification roughly doubles the fill cost of every textured
-        // pixel.  Set UseBilinear=1 in the .ini for GL-quality filtering.
+        VolumetricLighting   = Enabled;
+        ShinySurfaces        = 0;
+        Coronas              = Enabled;
+        HighDetailActors     = Enabled;
         UseBilinear        = 0;
-        UseMipmaps         = 1;
+        UseMipmaps         = 0;
         UsePrecache        = 1;
         EarlyColorClear    = 0;
         UseQuadLists       = 0;
         UseVisibilityCulling = 0;
         UseDepthRanges     = 0;
         UseDepthQuad       = 0;
-        UseBlitPresent     = 0;
+        UseBlitPresent     = Enabled;
         UseVSync           = 1;
-        UseDither          = 1;
-        UseLightmaps       = 1;
-        // Single-level linear VQ with vertex lighting and a 35% world light floor.
+        UseDither          = Enabled;
+        UseLightmaps       = Enabled;
+        // Single-level tiled VQ with vertex lighting and a 1% world light floor.
         NoVQ               = 0;
         VQMips             = 0;
         VQModulate         = 1;
-        WorldLightFloor    = 35;
-        VQTile             = 0;
+        WorldLightFloor    = 1;
+        VQTile             = Enabled;
         FlipZ              = 0;
         FlipY              = 0;
         // 2.2.4 (GFX1 round): texture data MUST live in local video memory -
@@ -337,6 +339,11 @@ UCIFRenderDevice::UCIFRenderDevice()
         // 2 MB local-VRAM texture arena behind the flip chain + z buffer
         // of a 4 MB board. Zero disables the soft eviction budget.
         MaxTextureCacheMB  = 2;
+}
+
+UCIFRenderDevice::UCIFRenderDevice()
+{
+        SetOptionDefaults( 1 );
 
         Viewport           = NULL;
         SizeX              = 0;
@@ -366,11 +373,7 @@ UCIFRenderDevice::UCIFRenderDevice()
         LogStats           = 1;
         LogStatsInterval   = 64;
         LogSpam            = 0;
-        VQPlace            = 1;
-        // 2.3.13: 1 = masked textures keep the SDK texel operations
-        // (ALPHA_MASK on 1555, CHROMAKEY on VQ); 0 = TEXOP_NONE - the
-        // machine A/B for the never-probe-tested texop paths.
-        MaskTexop          = 1;
+        VQPlace            = 0;
         StatCifErrs        = 0;
         CifErrLogged       = 0;
         Pending = NULL;
@@ -847,7 +850,7 @@ void UCIFRenderDevice::SetPolyBlend( FCifTexture* Tex, DWORD PolyFlags )
         // including the RGBA7/RGBA8 sprites the old chroma-key path could
         // never mask (its key was only set for P8).  On a 565 display there
         // is no alpha bit - fall back to the P8 chroma key.
-        if( (PolyFlags & PF_Masked) && MaskTexop )
+        if( PolyFlags & PF_Masked )
         {
                 // 2.3.12: VQ codebook words are RGB565 (Mandrill.vqt proof)
                 // and carry NO alpha bit, so ALPHA_MASK would kill texels at
@@ -855,10 +858,6 @@ void UCIFRenderDevice::SetPolyBlend( FCifTexture* Tex, DWORD PolyFlags )
                 // use the chroma key instead: UVQConv keeps transparent
                 // texels in word 0x0000 (black) and the TMAP chroma key is
                 // black (SDK Example 2).  RGB1555 masking is unchanged.
-                // 2.3.13: MaskTexop=0 (ini) selects TEXOP_NONE here - the
-                // zero-rebuild A/B for the texop paths never probe-tested
-                // (the 2.2.5 header note); masked textures then draw
-                // unmasked (opaque rectangles) which the machine can see.
                 if( Tex && Tex->bVQ )
                         SetTexOp( C3D_ETEXOP_CHROMAKEY );
                 else
@@ -1001,10 +1000,6 @@ UBOOL UCIFRenderDevice::Init( UViewport* InViewport, INT NewX, INT NewY, INT New
         FullscreenOnly       = 1;
         SupportsFogMaps      = 1;
         SupportsDistanceFog  = 0;
-        VolumetricLighting   = 1;
-        ShinySurfaces        = 0;
-        Coronas              = 1;
-        HighDetailActors     = 1;
         SupportsTC           = 0;
         PrecacheOnFlip       = 0;
         SupportsLazyTextures = 0;
@@ -1169,16 +1164,9 @@ void UCIFRenderDevice::ExitHardware()
 }
 
 /*---------------------------------------------------------------------------------------
-        2.3.11 DIRECT INI READS.  The UT432 StaticConstructor/CPF_Config pattern
-        (the und3d.cpp recipe this class copied) never delivered a value on
-        Unreal 226: BOTH 2.3.10 machine logs print VQPlace=0 with VQPlace=1 in
-        Unreal.ini, and Epic's own 226 OpenGLDrv registers no config properties
-        at all (the pattern is UT432-only).  These read [CIFDrv.CIFRenderDevice]
-        straight through the engine's own GConfig (Core.dll) exactly the way
-        Epic's 226 UnEngineWin.h reads [FirstRun]: Filename=NULL = Unreal.ini;
-        an absent key keeps the constructor default.  The members are BITFIELD
-        (unsigned long) and GetBool wants UBOOL& (signed int), so every bool
-        read goes through a local.
+        Read both menu and INI-only settings from the active game config.
+        Unreal 226 does not reliably copy reflected settings into the native
+        device instance. Missing keys retain the constructor defaults.
 ---------------------------------------------------------------------------------------*/
 static const TCHAR* CifCfgSection = TEXT("CIFDrv.CIFRenderDevice");
 
@@ -1290,6 +1278,15 @@ UBOOL UCIFRenderDevice::SetRes( INT NewX, INT NewY, INT NewColorBytes, UBOOL Ful
 #endif
         CifCfgBool( TEXT("UseVSync"),         UseVSync );
         CifCfgBool( TEXT("UseDither"),        UseDither );
+        BITFIELD cfgCoronas = Coronas;
+        CifCfgBool( TEXT("Coronas"), cfgCoronas );
+        Coronas = cfgCoronas ? 1 : 0;
+        BITFIELD cfgHighDetailActors = HighDetailActors;
+        CifCfgBool( TEXT("HighDetailActors"), cfgHighDetailActors );
+        HighDetailActors = cfgHighDetailActors ? 1 : 0;
+        BITFIELD cfgShinySurfaces = ShinySurfaces;
+        CifCfgBool( TEXT("ShinySurfaces"), cfgShinySurfaces );
+        ShinySurfaces = cfgShinySurfaces ? 1 : 0;
         BITFIELD FogEnabled = 1;
         CifCfgBool( TEXT("VolumetricLighting"), FogEnabled );
         SupportsFogMaps = VolumetricLighting = FogEnabled ? 1 : 0;
@@ -1308,7 +1305,6 @@ UBOOL UCIFRenderDevice::SetRes( INT NewX, INT NewY, INT NewColorBytes, UBOOL Ful
         CifCfgBool( TEXT("LogStats"),         LogStats );
         CifCfgBool( TEXT("LogSpam"),          LogSpam );
         CifCfgBool( TEXT("VQPlace"),          VQPlace );
-        CifCfgBool( TEXT("MaskTexop"),        MaskTexop );
         CifCfgInt ( TEXT("WorldLightFloor"), WorldLightFloor );
         WorldLightFloor = Clamp( WorldLightFloor, 0, 100 );
         debugf( NAME_Init, TEXT("CIFDrv lighting: UseLightmaps=%i WorldLightFloor=%i VQModulate=%i"), (INT)UseLightmaps, WorldLightFloor, (INT)VQModulate );
@@ -1316,8 +1312,8 @@ UBOOL UCIFRenderDevice::SetRes( INT NewX, INT NewY, INT NewColorBytes, UBOOL Ful
         CifCfgInt ( TEXT("LogStatsInterval"),  LogStatsInterval );
         debugf( NAME_Init, TEXT("CIFDrv cfg [CIFDrv.CIFRenderDevice]: NoVQ=%i VQMips=%i VQTile=%i VQMod=%i VQPlace=%i"),
                 (INT)NoVQ, (INT)VQMips, (INT)VQTile, (INT)VQModulate, (INT)VQPlace );
-        debugf( NAME_Init, TEXT("CIFDrv cfg: LogStats=%i Interval=%i LogSpam=%i MaskTexop=%i MaxTexMB=%i Bilinear=%i Mipmaps=%i Dither=%i"),
-                (INT)LogStats, (INT)LogStatsInterval, (INT)LogSpam, (INT)MaskTexop, (INT)MaxTextureCacheMB, (INT)UseBilinear, (INT)UseMipmaps, (INT)UseDither );
+        debugf( NAME_Init, TEXT("CIFDrv cfg: LogStats=%i Interval=%i LogSpam=%i MaxTexMB=%i Bilinear=%i Mipmaps=%i Dither=%i"),
+                (INT)LogStats, (INT)LogStatsInterval, (INT)LogSpam, (INT)MaxTextureCacheMB, (INT)UseBilinear, (INT)UseMipmaps, (INT)UseDither );
 
         // Register textures with fresh mip settings.
         // 2.2.4: hand the cache the DDraw object (arena surfaces), the
@@ -1335,7 +1331,7 @@ UBOOL UCIFRenderDevice::SetRes( INT NewX, INT NewY, INT NewColorBytes, UBOOL Ful
         if( VQTile )
         {
                 debugf( NAME_Init, TEXT("CIFDrv VQ index maps: ADDRESS-TILED, eTexTiling=ON (VQTile=1 - the Knight demo recipe)") );
-                debugf( NAME_Init, TEXT("CIFDrv: VQTile=1 was set; the default is the Rproex4 linear recipe") );
+                debugf( NAME_Init, TEXT("CIFDrv: using the Rage Pro tiled layout where supported") );
         }
         else
         {

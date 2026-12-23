@@ -144,25 +144,36 @@ CIFDrv always uses the original pages for Unreal font objects. If an older
 converter produced font `.VQT` files, you can leave them in place. You do
 not need to reconvert the game or disable VQ for other textures.
 
-## Optional blit presentation
+## Rage Pro settings
 
-CIFDrv flips between the front and back buffers by default. If your driver
-still waits for vertical blank with `UseVSync=0`, try copying each finished
-frame to the screen. Add the following setting to your game's INI file and
-restart the game.
+In Unreal Gold, enter `preferences` in the console and expand **ATI 3D CIF**
+under **Advanced Options**. Install the matching `CIFDrv.int` alongside the
+DLL for the page to appear. Restart the game after making changes.
 
-```ini
-[CIFDrv.CIFRenderDevice]
-UseBlitPresent=1
-```
+You can also edit `[CIFDrv.CIFRenderDevice]` in the game's INI file while
+the game is closed. Existing values override the defaults below. If you're
+upgrading, remove individual keys to try their new defaults.
 
-Look for `DirectDraw Blt succeeded` in the game log. If the driver reports
-that it cannot blit, CIFDrv logs the fallback and uses page flipping until
-the next display mode change or restart. `UseVSync` applies only to flips.
+| Setting | Default | When to change it |
+| --- | --- | --- |
+| `VQTile` | 1 | Turn off if converted textures appear scrambled. Small mip levels use linear storage automatically. |
+| `UseBlitPresent` | 1 | Set to 0 for page flipping if you see tearing or copying frames is slower on your card. |
+| `MaxTextureCacheMB` | 2 | Keep this budget at 640×480 on a 4 MB board. Zero removes the soft limit. |
+| `UseLightmaps` | 1 | Disable for a full-bright lighting comparison. |
+| `WorldLightFloor` | 1 | Raise this percentage to brighten dark surfaces. The previous value was 35. |
+| `UseDither` | 1 | Disable if the 16-bit colour pattern bothers you. |
+| `UseBilinear` | 0 | Enable to smooth magnified textures. |
+| `UseMipmaps` | 0 | Enable to reduce distant shimmer on ordinary textures at the cost of texture memory. |
 
-Blitting can cause tearing and uses extra video memory bandwidth. Compare
-the same scene on your card before keeping it enabled. Set `UseBlitPresent=0`
-to restore the default.
+The engine's `VolumetricLighting` switch controls fog. The separate INI
+setting `VQMips=0` keeps converted textures at one level. Set it to 1 to
+use available VQ mip chains. `VQPlace=0` keeps VQ textures in the shared
+video memory arena. The Deus Ex example above explicitly selects separate
+surfaces with `VQPlace=1` to match the tested configuration.
+
+Look for `DirectDraw Blt succeeded` in the log. If the driver reports
+that it cannot blit, CIFDrv falls back to flipping until the next mode
+change or restart. `UseVSync` applies only to flips.
 
 ## Experimental rendering options
 
@@ -196,7 +207,7 @@ Change these settings under `[CIFDrv.CIFRenderDevice]` and restart the game.
 | --- | --- |
 | Textures are missing, black or flashing | Check that `NoVQ=0` and the matching `.VQT` files are in the game's `System` folder. On a 4 MB card, keep VQ enabled and [check the conversion](#vq-texture-compression). |
 | UT stops while loading a map | Set `UsePrecache=0` to disable experimental texture precaching. UT may still display **PRECACHING**. See the [UT diagnostics](UT-Precache.txt) for log details. |
-| Dark areas look too bright | Set `WorldLightFloor=0` to remove the minimum brightness on lightmapped surfaces. The default is `35`. |
+| Dark areas look too bright | Set `WorldLightFloor=0` to remove the minimum brightness on lightmapped surfaces. The default is `1`. |
 | Volumetric fog affects performance | Set `VolumetricLighting=0` to disable the fog pass. |
 
 For per-frame CPU timings, see [Cycle profiling](RENDERING.md#cycle-profiling).

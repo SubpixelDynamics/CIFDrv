@@ -28,7 +28,7 @@ static __forceinline FCifTicks CifReadTSC()
 #endif
 
 // Subsets of the existing exclusive zones. Reuse their timestamps.
-enum ECifCall { CC_Small, CC_Large, CC_Strip, CC_Bind, CC_State, CC_End, CC_Register, CC_Count };
+enum ECifCall { CC_Small, CC_Large, CC_Strip, CC_Bind, CC_State, CC_End, CC_Register, CC_Unbind, CC_Count };
 struct FCifCallStats
 {
         FCifTicks Total, Peak;

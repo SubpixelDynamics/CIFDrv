@@ -117,8 +117,10 @@ and palette-backed entries stay on their existing paths.
 * Use the shared video memory arena for display-format textures. VQ index
   maps can use individual DirectDraw texture surfaces or the shared arena.
   Keep the palette and its codebook alive for the registration's lifetime.
-* UT precaching only attempts available VQ sidecars. It skips requests that
-  would need eviction or a delayed retry. Evict unused prefetched entries first.
+* UT and Deus Ex precaching checks at most 64 eligible cache misses between
+  renderer locks. Speculative uploads may bring total usage up to half the
+  smaller of the arena size and configured budget. Draws retain the full
+  budget and evict unused prefetched entries first.
 * An opaque VQ texture can lack the palette information for a masked draw.
   Remove that registration from lookup and retain its storage until eviction
   while staging the replacement. Immediate destruction during this transition
@@ -190,7 +192,9 @@ frames and falls back to 256 for nonpositive values. Profiling works with
 Each `CIFDrv submit` line breaks down one category over the same interval.
 `small` covers triangle lists of one or two triangles, `large` covers
 longer lists and `strip` covers strips. Together they account for `prim`.
-`bind` measures texture selection and `state` covers other state calls.
+`bind` measures selecting a texture. `unbind` measures clearing the selection
+before releasing cached textures. Older builds included both in `bind`.
+`state` covers other state calls.
 `end` measures RenderEnd. `register` measures the CIF TextureReg call
 inside texture registration. These measurements reuse the timestamps above.
 Do not add them to the frame total.
