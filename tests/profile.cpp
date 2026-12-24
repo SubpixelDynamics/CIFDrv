@@ -69,6 +69,18 @@ int main()
     assert(P.Frame(1));
     assert(P.Gaps[CZ_Outside]==10 && P.Gaps[CZ_Actors]==32);
     assert(P.Average(CZ_Outside)==42 && !P.Average(CZ_Frame));
+    P.Clear();
+    P.Pass=CP_Actors;
+    { FCifScope List(CZ_Prim,CC_Large,12); Now+=10; }
+    P.Pass=CP_Tiles;
+    { FCifScope Tile(CZ_Prim,CC_Small,6); Now+=4; }
+    { FCifScope Internal(CZ_End,CC_Reset); Now+=3; }
+    { FCifScope Final(CZ_End); Now+=9; }
+    assert(P.Passes[CP_Actors].Total==10 && P.Large[CP_Actors].Vertices==12);
+    assert(P.Passes[CP_Tiles].Total==4 && !P.Large[CP_Tiles].Calls && P.Cycles[CZ_Prim]==14);
+    assert(P.Detail[CC_Reset].Total==3 && P.Detail[CC_End].Total==12 && P.Cycles[CZ_End]==12);
+    P.Clear();
+    assert(!P.Passes[CP_Actors].Calls && !P.Large[CP_Actors].Total);
     puts("Exclusive cycle timings and CPU gating passed");
     return 0;
 }

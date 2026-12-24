@@ -26,7 +26,7 @@ static void CifReportCycles( DWORD Frame )
                 P.Average(CZ_Depth), P.Average(CZ_Setup),
                 P.Average(CZ_State), P.Average(CZ_Prim), P.Average(CZ_Begin),
                 P.Average(CZ_End), P.Average(CZ_Flip) );
-        static const TCHAR* Names[CC_Count] = { TEXT("small"), TEXT("large"), TEXT("strip"), TEXT("bind"), TEXT("state"), TEXT("end"), TEXT("register"), TEXT("unbind") };
+        static const TCHAR* Names[CC_Count] = { TEXT("small"), TEXT("large"), TEXT("strip"), TEXT("bind"), TEXT("state"), TEXT("end"), TEXT("register"), TEXT("unbind"), TEXT("reset") };
         for( INT i=0; i<CC_Count; i++ )
         {
                 const FCifCallStats& D=P.Detail[i];
@@ -34,6 +34,18 @@ static void CifReportCycles( DWORD Frame )
                         debugf( NAME_Log, TEXT("CIFDrv submit: through=%i kind=%s calls=%u verts=%u ticksPerFrame=%u peak=%u"),
                                 (INT)Frame,Names[i],D.Calls,D.Vertices,(unsigned)(D.Total/P.Frames),(unsigned)D.Peak );
         }
+        static const TCHAR* PassNames[CP_Count] = { TEXT("other"), TEXT("world"), TEXT("actors"), TEXT("fog"), TEXT("tiles"), TEXT("depth"), TEXT("mixed") };
+        for( INT p=0; p<CP_Count; p++ )
+        {
+                const FCifCallStats& A=P.Passes[p];
+                const FCifCallStats& L=P.Large[p];
+                if( A.Calls )
+                        debugf(NAME_Log,TEXT("CIFDrv pass: through=%i source=%s calls=%u verts=%u ticksPerFrame=%u largeCalls=%u largeVerts=%u largeTicksPerFrame=%u peak=%u"),
+                                (INT)Frame,PassNames[p],A.Calls,A.Vertices,(unsigned)(A.Total/P.Frames),L.Calls,L.Vertices,(unsigned)(L.Total/P.Frames),(unsigned)A.Peak);
+        }
+        if( P.Refreshes ) debugf(NAME_Log,TEXT("CIFDrv RGB cache entries refreshed=%u"),P.Refreshes);
+        if( P.HudDepth ) debugf(NAME_Log,TEXT("CIFDrv final HUD depth resets skipped=%u"),P.HudDepth);
+        if( P.CleanDepth ) debugf(NAME_Log,TEXT("CIFDrv read-only depth resets skipped=%u"),P.CleanDepth);
         debugf( NAME_Log, TEXT("CIFDrv batches: through=%i merged=%u rgbBytes=%u dynamicBytes=%u reusedBlocks=%u sharedPoints=%u skippedStates=%u depthQuads=%u nativeTiles=%u"), (INT)Frame,P.Merged,P.RgbBytes,P.DynamicBytes,P.ReusedBlocks,P.SharedPoints,P.SkippedStates,P.DepthQuads,P.NativeTiles );
         debugf( NAME_Log, TEXT("CIFDrv workload: through=%i tileLists=%u tiles=%u tilePrimTicksPerFrame=%u emptyFog=%u dynamicP8Bytes=%u earlyFills=%u deferredFills=%u"),
                 (INT)Frame,P.TileLists,P.TileCount,(unsigned)(P.TilePrimTicks/P.Frames),P.EmptyFog,P.DynamicP8,P.EarlyFills,P.DeferredFills );
@@ -81,7 +93,9 @@ PFN_ATI3DCIF_RenderPrimList        FCifApi::RenderPrimList        = NULL;
 
 // Keep application callbacks outside the CIF rendering bracket. Store all
 // vertices by value. The cache pins their texture handles until RenderEnd.
-struct FCifCommand { INT Kind; DWORD Value; };
+// State IDs and the four negative packet kinds fit in a signed short.
+// Preserve the original eight-byte command even with profiling enabled.
+struct FCifCommand { short Kind; unsigned short Source; DWORD Value; };
 struct FCifFrame
 {
         FCifCommand* Commands;
@@ -275,6 +289,12 @@ C3D_BOOL FCifApi::Load()
 
 void FCifApi::Unload()
 {
+        if( GCifLogFile )
+        {
+                CloseHandle(GCifLogFile);
+                GCifLogFile=NULL;
+                GCifLogEnabled=0;
+        }
         if( GCifDll )
         {
                 FreeLibrary( GCifDll );
@@ -307,7 +327,7 @@ IMPLEMENT_CLASS(UCIFRenderDevice);
 void UCIFRenderDevice::SetOptionDefaults( BITFIELD Enabled )
 {
         VolumetricLighting   = Enabled;
-        ShinySurfaces        = 0;
+        ShinySurfaces        = Enabled;
         Coronas              = Enabled;
         HighDetailActors     = Enabled;
         UseBilinear        = 0;
@@ -374,6 +394,10 @@ UCIFRenderDevice::UCIFRenderDevice()
         LogStatsInterval   = 64;
         LogSpam            = 0;
         VQPlace            = 0;
+#if CIFDRV_ENGINE == 2
+        TracePending = 0;
+        TraceRequests = 0;
+#endif
         StatCifErrs        = 0;
         CifErrLogged       = 0;
         Pending = NULL;
@@ -910,6 +934,14 @@ void UCIFRenderDevice::SubmitTriangles( C3D_EPRIM Prim, INT NumVerts, const C3D_
                         Dest[0] = Buf[0];
                         memcpy( Dest+1, Buf+i+1, 2*sizeof(C3D_VTCF) );
                 }
+                // Keep the source of pending triangles even when a later
+                // callback flushes them. Never split batches for profiling.
+                if( GCifProfile.Active )
+                {
+                        ECifPass P=GCifProfile.Source();
+                        if( !BatchNumTris ) GCifProfile.BatchPass=P;
+                        else if( GCifProfile.BatchPass!=P ) GCifProfile.BatchPass=CP_Mixed;
+                }
                 BatchNumTris += NeedTris;
                 return;
         }
@@ -1374,6 +1406,22 @@ void UCIFRenderDevice::ShutdownAfterError()
         unguard;
 }
 
+#if CIFDRV_ENGINE == 2
+// The engine can buffer the last part of a log even during map travel.
+// Only an existing CIFDrv.log opts into synchronous transition checkpoints.
+void UCIFRenderDevice::TraceTransition( const char* Phase )
+{
+        if( !GCifLogFile ) return;
+        char Line[320];
+        wsprintfA(Line,"CIFDrv ms=%lu frame=%lu phase=%s requests=%lu cacheK=%i placedK=%i queued=%i regfail=%i ciferr=%i presented=%lu flipfail=%lu",
+                GetTickCount(),(DWORD)FrameCounter,Phase,TraceRequests,TexCache.GetTotalBytes()/1024,
+                TexCache.GetPlacedBytes()/1024,TexCache.GetStagedCount(),TexCache.GetRegisterFailures(),
+                StatCifErrs,(DWORD)Presented,(DWORD)FlipFailures);
+        FCifApi::LogError(Line);
+        FlushFileBuffers(GCifLogFile);
+}
+#endif
+
 #if defined(CIFDRV_ENGINE_UT)
 void UCIFRenderDevice::Flush( UBOOL AllowPrecache )
 #else
@@ -1388,6 +1436,14 @@ void UCIFRenderDevice::Flush()
         // texture whenever the engine flushed and forced a full re-upload,
         // on top of corrupting the cache accounting.
 #if defined(CIFDRV_ENGINE_UT)
+        if( LogStats )
+                debugf(NAME_Log,TEXT("CIFDrv UT flush: frame=%i allow=%i precache=%i cacheK=%i arenaK=%i placedK=%i queued=%i evictions=%i errors=%i"),
+                        (INT)FrameCounter,(INT)AllowPrecache,(INT)UsePrecache,TexCache.GetTotalBytes()/1024,
+                        TexCache.GetArenaBytes()/1024,TexCache.GetPlacedBytes()/1024,TexCache.GetStagedCount(),
+                        TexCache.GetEvictions(),TexCache.GetRegisterFailures());
+        TracePending=GCifLogEnabled;
+        TraceRequests=0;
+        if( TracePending ) TraceTransition(AllowPrecache ? "flush-precache" : "flush");
         if( AllowPrecache && UsePrecache && !GIsEditor )
                 PrecacheOnFlip = 1;
 #endif
@@ -1580,7 +1636,9 @@ C3D_EC UCIFRenderDevice::QueueCommand( INT Kind, DWORD Value, const C3D_VTCF* V 
                 }
         }
         if( Kind==-4 ) StatBatches++;
-        F.Commands[F.Count].Kind=Kind;
+        F.Commands[F.Count].Kind=(short)Kind;
+        if( GCifProfile.Active && V )
+                F.Commands[F.Count].Source=Kind==-4 ? CP_Tiles : Kind==-1 ? GCifProfile.BatchPass : GCifProfile.Source();
         F.Commands[F.Count++].Value=Value;
         return C3D_EC_OK;
 failed:
@@ -1705,6 +1763,27 @@ static INT CifKeepState( FCifFrame& F, INT Boundary )
         return Write-Boundary-1;
 }
 
+// A final HUD-only segment cannot observe the preceding depth buffer
+// when all tiles are at the near plane and compare LEQUAL. No equality
+// passes, unknown comparisons, other draws or further resets are allowed.
+static UBOOL CifNearTilesOnly( const FCifFrame& F, INT Boundary, INT Offset )
+{
+        DWORD Cmp=0xffffffffUL;
+        INT Start=Offset;
+        for( INT i=Boundary+1; i<F.Count; i++ )
+        {
+                const FCifCommand& Cmd=F.Commands[i];
+                if( Cmd.Kind==C3D_ERS_Z_CMP_FNC ) Cmp=Cmd.Value;
+                if( Cmd.Kind>=0 ) continue;
+                if( Cmd.Kind!=-4 || Cmp!=C3D_EZCMP_LEQUAL ||
+                    Cmd.Value%4 || Cmd.Value>(DWORD)(F.Used-Offset) ) return 0;
+                INT End=Offset+(INT)Cmd.Value;
+                for( ; Offset<End; Offset++ )
+                        if( F.Vertices[Offset].z!=0.f ) return 0;
+        }
+        return Offset>Start && Offset==F.Used;
+}
+
 void UCIFRenderDevice::SubmitFrame()
 {
         Recording=0;
@@ -1719,6 +1798,8 @@ void UCIFRenderDevice::SubmitFrame()
         }
         INT Offset=0;
         DWORD LastPrim=0xffffffffUL;
+        DWORD ZMode=0xffffffffUL;
+        UBOOL DepthDirty=0;
         UBOOL Native=UseQuadLists;
         UBOOL TryRanges=UseDepthRanges && !FlipZ && !UseDepthQuad;
         FCifVisibility Visibility;
@@ -1738,6 +1819,7 @@ void UCIFRenderDevice::SubmitFrame()
                 }
                 if( Op.Kind>=0 )
                 {
+                        if( Op.Kind==C3D_ERS_Z_MODE ) ZMode=N;
                         if( Op.Kind==C3D_ERS_PRIM_TYPE )
                         {
                                 if( N!=LastPrim && CifSetState(C3D_ERS_PRIM_TYPE,&N)==C3D_EC_OK ) LastPrim=Op.Value;
@@ -1749,6 +1831,18 @@ void UCIFRenderDevice::SubmitFrame()
                 else if( Op.Kind==-3 )
                 {
                         if( !bHasZBuffer ) continue;
+                        // Only an explicitly read-only pass can leave the initial
+                        // clear intact. Unknown state or a failed bind requires a reset.
+                        if( !DepthDirty && !StatCifErrs && !UseDepthQuad )
+                        {
+                                if( GCifProfile.Active ) GCifProfile.CleanDepth++;
+                                continue;
+                        }
+                        if( !FlipZ && !StatCifErrs && !UseDepthQuad && CifNearTilesOnly(F,i,Offset) )
+                        {
+                                if( GCifProfile.Active ) GCifProfile.HudDepth++;
+                                continue;
+                        }
                         if( TryRanges )
                         {
                                 TryRanges=0;
@@ -1765,18 +1859,23 @@ void UCIFRenderDevice::SubmitFrame()
                                 }
                                 if( GCifProfile.Active ) GCifProfile.RangeFallbacks++;
                         }
+                        if( GCifProfile.Active ) GCifProfile.Pass=CP_Depth;
                         if( UseDepthQuad && TryDepthQuad() )
                         {
                                 LastPrim=C3D_EPRIM_TRI;
                                 continue;
                         }
                         bFrameActive=bFrameDrawn=0;
-                        if( CIF_TIMED(CZ_End, FCifApi::RenderEnd())!=C3D_EC_OK ){ StatCifErrs++; return; }
+                        if( (FCifScope(CZ_End,CC_Reset), FCifApi::RenderEnd())!=C3D_EC_OK ){ StatCifErrs++; return; }
                         LastPrim=0xffffffffUL;
                         if( !BeginPass(0,0) ) return;
+                        DepthDirty=0;
+                        ZMode=0xffffffffUL;
                 }
                 else
                 {
+                        if( ZMode!=C3D_EZMODE_TESTON && ZMode!=C3D_EZMODE_OFF ) DepthDirty=1;
+                        if( GCifProfile.Active ) GCifProfile.Pass=(ECifPass)Op.Source;
                         C3D_VTCF* V=F.Vertices+Offset;
                         if( Op.Kind==-4 )
                         {
@@ -1834,7 +1933,11 @@ void UCIFRenderDevice::SubmitFrame()
                                        F.Commands[i+1].Value==LastPrim && F.Commands[i+2].Kind==-1 &&
                                        N+F.Commands[i+2].Value <= (DWORD)BatchMaxTris*3 )
                                 {
-                                        if( GCifProfile.Active ) GCifProfile.Merged++;
+                                        if( GCifProfile.Active )
+                                        {
+                                                GCifProfile.Merged++;
+                                                if( GCifProfile.Pass!=F.Commands[i+2].Source ) GCifProfile.Pass=CP_Mixed;
+                                        }
                                         N+=F.Commands[i+2].Value;
                                         i+=2;
                                 }
@@ -1869,6 +1972,9 @@ void UCIFRenderDevice::Lock( FPlane InFlashScale, FPlane InFlashFog, FPlane Scre
         if( HitData && HitSize )
                 *HitSize = 0;
         FrameCounter++;
+#if CIFDRV_ENGINE == 2
+        if( TracePending ) TraceTransition("lock");
+#endif
 
         // Periodic per-frame stats line into Unreal.log (LogStats=1 default,
         // LogStatsInterval frames apart) - the on-machine window into what
@@ -1981,7 +2087,13 @@ void UCIFRenderDevice::Unlock( UBOOL Blit )
         // The back buffer is not locked anymore (see Lock) - submit whatever
         // is still batched, then end the frame and flip directly.
         FlushBatch();
+#if CIFDRV_ENGINE == 2
+        if( TracePending ) TraceTransition("submit");
+#endif
         if( Recording ) SubmitFrame();
+#if CIFDRV_ENGINE == 2
+        if( TracePending ) TraceTransition("submitted");
+#endif
         if( bFrameActive )
         {
                 // RenderBegin restores context state. Detach the last texture
@@ -1997,6 +2109,9 @@ void UCIFRenderDevice::Unlock( UBOOL Blit )
                 }
                 bFrameActive = 0;
         }
+#if CIFDRV_ENGINE == 2
+        if( TracePending ) TraceTransition("ended");
+#endif
         if( Blit && bFrameDrawn ) SaveCapture();
         // 2.3.0: the 3D rendering state ended with RenderEnd - textures that
         // were staged (not registered) during this frame register NOW,
@@ -2020,6 +2135,13 @@ void UCIFRenderDevice::Unlock( UBOOL Blit )
                 else if( ++FlipFailures <= 4 )
                         debugf( NAME_Error, TEXT("CIFDrv: DirectDraw %s failed (frame %i)"), DDraw.UsesBlit() ? TEXT("Blt") : TEXT("Flip"), (INT)FrameCounter );
         }
+#if CIFDRV_ENGINE == 2
+        if( TracePending )
+        {
+                TraceTransition("unlock");
+                TracePending=0;
+        }
+#endif
         // Presentation can fail while the game is still in the background.
         // Consume the loss flag only after a successful LockBack next frame.
         bFrameDrawn = 0;
@@ -2043,7 +2165,7 @@ void UCIFRenderDevice::ClearZ( FSceneNode* Frame )
                 return;
         }
         bFrameActive = bFrameDrawn = 0;
-        if( CIF_TIMED(CZ_End, FCifApi::RenderEnd()) != C3D_EC_OK )
+        if( (FCifScope(CZ_End,CC_Reset), FCifApi::RenderEnd()) != C3D_EC_OK )
         {
                 StatCifErrs++;
                 return;
@@ -2596,6 +2718,7 @@ void UCIFRenderDevice::DrawGouraudPolygon( FSceneNode* Frame, FTextureInfo& Info
                         if( F.X>0 || F.Y>0 || F.Z>0 || F.W>0 ) break;
                 }
                 if( Lit==NumPts ) return;
+                FCifScope FogPass(CZ_Fog);
                 SetTMapEnable( 0, NULL );
                 SetTMapLight( C3D_ETL_NONE );
                 SetBlend( C3D_EASRC_ONE, C3D_EADST_INVSRCALPHA );
@@ -2862,6 +2985,12 @@ void UCIFRenderDevice::PrecacheTexture( FTextureInfo& Info, DWORD PolyFlags )
         guard(UCIFRenderDevice::PrecacheTexture);
         FCifScope Timer(CZ_Lookup);
 #if CIFDRV_ENGINE == 2
+        if( GCifLogEnabled )
+        {
+                TracePending=1;
+                ++TraceRequests;
+                if( TraceRequests==1 || !(TraceRequests&1023) ) TraceTransition("precache");
+        }
         if( UsePrecache && bHardwareReady && !GIsEditor )
                 TexCache.Precache( &Info, (PolyFlags & PF_Masked) ? 1 : 0 );
 #else

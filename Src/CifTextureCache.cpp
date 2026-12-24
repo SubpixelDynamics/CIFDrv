@@ -105,7 +105,7 @@ FCifTextureCache::FCifTextureCache()
         PaletteValid=0;
         StagedHead = StagedTail = NULL;
         StagedCount = StagedBytes = InFrame = 0;
-        VQTile = VQPlace = LogSpam = 0;
+        VQSubdir = VQTile = VQPlace = LogSpam = 0;
         TotalRgbEqBytes = Evictions = VQRegOK = RegOK = 0;
         Textures         = NULL;
         NumTextures      = 0;
@@ -220,6 +220,9 @@ C3D_BOOL FCifTextureCache::Init( INT InMaxCacheMB, INT InUseMipmaps, INT InNoVQ,
                         (INT)(CIF_ARENA_MIN_BYTES / 1024) );
         }
 
+        // Keep large collections out of the engine's package search directory.
+        // Probe once at startup so legacy installs pay no extra cost per miss.
+        VQSubdir=0;
         // 2.3.3: one-time .VQT census.  Proves in THIS log that the ANSI file
         // probes see the UVQConv output on THIS machine (2.3.2's Unicode W
         // calls failed silently on Win9x and every lookup logged "no .VQT
@@ -238,11 +241,22 @@ C3D_BOOL FCifTextureCache::Init( INT InMaxCacheMB, INT InUseMipmaps, INT InNoVQ,
                         {
                                 TCHAR DirT[MAX_PATH + 8];
                                 ExeA[i] = 0;
-                                CifAnsiToKey( DirT, MAX_PATH + 8, ExeA );
                                 lstrcpyA( PatA, ExeA );
-                                lstrcatA( PatA, "\\*.VQT" );
+                                lstrcatA( PatA, "\\VQ\\*.VQT" );
                                 WIN32_FIND_DATAA FD;
                                 HANDLE H = FindFirstFileA( PatA, &FD );
+                                if( H != INVALID_HANDLE_VALUE )
+                                {
+                                        VQSubdir=1;
+                                        lstrcatA( ExeA, "\\VQ" );
+                                }
+                                else
+                                {
+                                        lstrcpyA( PatA, ExeA );
+                                        lstrcatA( PatA, "\\*.VQT" );
+                                        H=FindFirstFileA( PatA, &FD );
+                                }
+                                CifAnsiToKey( DirT, MAX_PATH + 8, ExeA );
                                 if( H != INVALID_HANDLE_VALUE )
                                 {
                                         INT Count = 0;
@@ -253,7 +267,7 @@ C3D_BOOL FCifTextureCache::Init( INT InMaxCacheMB, INT InUseMipmaps, INT InNoVQ,
                                         }
                                         while( FindNextFileA( H, &FD ) );
                                         FindClose( H );
-                                        debugf( NAME_Init, TEXT("CIFDrv VQ: exe directory = %s - %i .VQT file(s) visible (ANSI Win32 probe)"), DirT, Count );
+                                        debugf( NAME_Init, TEXT("CIFDrv VQ: search directory = %s - %i .VQT file(s) visible (ANSI Win32 probe)"), DirT, Count );
                                 }
                                 else
                                 {
@@ -1058,12 +1072,12 @@ static C3D_BOOL CifBuildVQKey( UTexture* Tex, TCHAR* Out, INT OutSize )
 
 // Locate "<key>.VQT" - 2.3.3: build the candidate paths in ANSI and probe
 // them with GetFileAttributesA (Win9x-safe).  Search order: the engine
-// executable's directory (Unreal's System dir - where UVQConv writes the
-// files), then the current directory.  AnsiPathOut receives the CreateFileA
+// executable's VQ subdirectory, its own directory and finally the
+// current working directory.  AnsiPathOut receives the CreateFileA
 // input; PathForLog receives the same path as TCHAR for log lines.  Returns
 // 0 when no candidate exists (caller negative-caches the key).
 static C3D_BOOL CifFindVQT( const TCHAR* Key, char* AnsiPathOut, INT AnsiPathOutSize,
-                            TCHAR* PathForLog, INT PathForLogSize )
+                            TCHAR* PathForLog, INT PathForLogSize, INT Subdir )
 {
         char  ExeA[MAX_PATH + 8];
         char  DirA[MAX_PATH + 8];
@@ -1075,7 +1089,7 @@ static C3D_BOOL CifFindVQT( const TCHAR* Key, char* AnsiPathOut, INT AnsiPathOut
         CifKeyToAnsi( KeyA, 300, Key );
         PathA[0] = 0;
 
-        // Candidate 1: the directory Unreal.exe runs from (the System dir).
+        // Prefer an installed VQ folder and allow individual legacy files.
         ExeA[0] = 0;
         DWORD N = GetModuleFileNameA( NULL, ExeA, MAX_PATH );
         if( N > 0 && N < MAX_PATH )
@@ -1087,18 +1101,19 @@ static C3D_BOOL CifFindVQT( const TCHAR* Key, char* AnsiPathOut, INT AnsiPathOut
                 if( i >= 0 )
                 {
                         ExeA[i] = 0;
-                        lstrcpyA( PathA, ExeA );
-                        lstrcatA( PathA, "\\" );
-                        lstrcatA( PathA, KeyA );
-                        lstrcatA( PathA, ".VQT" );
-                        Attr = GetFileAttributesA( PathA );
-                        if( Attr != INVALID_FILE_ATTRIBUTES
-                        &&  !(Attr & FILE_ATTRIBUTE_DIRECTORY) )
-                                Found = 1;
+                        for( INT Folder=Subdir ? 1 : 0; Folder>=0 && !Found; --Folder )
+                        {
+                                lstrcpyA( PathA, ExeA );
+                                lstrcatA( PathA, Folder ? "\\VQ\\" : "\\" );
+                                lstrcatA( PathA, KeyA );
+                                lstrcatA( PathA, ".VQT" );
+                                Attr = GetFileAttributesA( PathA );
+                                Found = Attr != INVALID_FILE_ATTRIBUTES && !(Attr & FILE_ATTRIBUTE_DIRECTORY);
+                        }
                 }
         }
 
-        // Candidate 2: the current directory.
+        // Retain the working-directory fallback for launchers.
         if( !Found && GetCurrentDirectoryA( MAX_PATH, DirA ) > 0 )
         {
                 lstrcpyA( PathA, DirA );
@@ -1554,7 +1569,7 @@ C3D_BOOL FCifTextureCache::StageTextureVQ( FCifStaged* S, FTextureInfo* Info, C3
                 return 0;
         TCHAR Path[600];          // TCHAR form - log lines only
         char  AnsiPath[1024];     // 2.3.3: ANSI form - the CreateFileA input
-        if( !CifFindVQT( Key, AnsiPath, 1024, Path, 600 ) )
+        if( !CifFindVQT( Key, AnsiPath, 1024, Path, 600, VQSubdir ) )
         {
                 VQNoFile++;
                 static INT NoFileLogged = 0;
@@ -2051,8 +2066,9 @@ C3D_BOOL FCifTextureCache::RegisterStaged( FCifStaged* S, FCifTexture* Replace )
                 }
                 Replace->hTX=NULL;
                 Off=Replace->BlockOffset;
-                Replace->BlockBytes=0; // Transfer ownership to the ordinary upload path.
-                DestroyTexture(Replace);
+                // Keep the cache slot and hash link across a same-size RGB refresh.
+                // The old registration is gone. On failure destroy the entry
+                // exactly once, returning its original block and budget.
                 if( GCifProfile.Active ) GCifProfile.ReusedBlocks++;
         }
         else
@@ -2159,7 +2175,8 @@ C3D_BOOL FCifTextureCache::RegisterStaged( FCifStaged* S, FCifTexture* Replace )
         DWORD Pitch  = 0;
         if( !DDraw->LockSurface( Arena, &Locked, &Pitch ) )
         {
-                Release( Off, S->BlockBytes );
+                if( Replace ) DestroyTexture( Replace );
+                else Release( Off, S->BlockBytes );
                 RegisterFailures++;
                 static INT LockLogged = 0;
                 if( LockLogged++ < 4 )
@@ -2171,7 +2188,7 @@ C3D_BOOL FCifTextureCache::RegisterStaged( FCifStaged* S, FCifTexture* Replace )
         DDraw->UnlockSurface( Arena );
         }
 
-        FCifTexture* Tex = new FCifTexture();
+        FCifTexture* Tex = Replace ? Replace : new FCifTexture();
         Tex->CacheID    = S->CacheID;
         Tex->bMipMapped = S->bMipMapped;
         Tex->NumLevels  = S->NumLevels;
@@ -2273,6 +2290,12 @@ C3D_BOOL FCifTextureCache::RegisterStaged( FCifStaged* S, FCifTexture* Replace )
                         debugf( NAME_Error, TEXT("CIFDrv: TextureReg refused (ec=%i, %i registration failures total) - the texture stays queued and retries outside the frame"), (INT)reg, (INT)RegisterFailures );
 #endif
                 FCifApi::LogError( "CIFDrv: TextureReg failed" );
+                if( Replace )
+                {
+                        Replace->hTX=NULL;
+                        DestroyTexture( Replace );
+                        return 0;
+                }
 #if CIFDRV_ENGINE == 2
                 // Registration failed, so only the successful palette create
                 // owns a handle. Keep its original backing store on refusal.
@@ -2344,6 +2367,15 @@ C3D_BOOL FCifTextureCache::RegisterStaged( FCifStaged* S, FCifTexture* Replace )
         {
                 Tex->Codebook = S->Codebook;
                 S->Codebook = NULL;
+        }
+        if( Replace )
+        {
+                TotalRgbEqBytes += (INT)S->RgbEqBytes - (INT)Tex->RgbEqBytes;
+                Tex->RgbEqBytes=S->RgbEqBytes;
+                Tex->LastFrame=CurrentFrame;
+                RegOK++;
+                if( GCifProfile.Active ) GCifProfile.Refreshes++;
+                return 1;
         }
         Tex->TotalBytes  = (INT) S->BlockBytes;
         TotalBytes += (INT) S->BlockBytes;

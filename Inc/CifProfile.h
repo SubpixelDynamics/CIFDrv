@@ -28,17 +28,32 @@ static __forceinline FCifTicks CifReadTSC()
 #endif
 
 // Subsets of the existing exclusive zones. Reuse their timestamps.
-enum ECifCall { CC_Small, CC_Large, CC_Strip, CC_Bind, CC_State, CC_End, CC_Register, CC_Unbind, CC_Count };
+enum ECifCall { CC_Small, CC_Large, CC_Strip, CC_Bind, CC_State, CC_End, CC_Register, CC_Unbind, CC_Reset, CC_Count };
+enum ECifPass { CP_Other, CP_World, CP_Actors, CP_Fog, CP_Tiles, CP_Depth, CP_Mixed, CP_Count };
 struct FCifCallStats
 {
         FCifTicks Total, Peak;
         unsigned Calls, Vertices;
+        void Add( FCifTicks Delta, unsigned N )
+        {
+                Total+=Delta;
+                if( Delta>Peak ) Peak=Delta;
+                Calls++;
+                Vertices+=N;
+        }
 };
 
 struct FCifProfiler
 {
         FCifTicks Last, Cycles[CZ_Count];
-        FCifCallStats Detail[CC_Count];
+        FCifCallStats Detail[CC_Count], Passes[CP_Count], Large[CP_Count];
+        ECifPass Pass, BatchPass;
+        unsigned CleanDepth, HudDepth, Refreshes;
+        ECifPass Source() const
+        {
+                return Current==CZ_World ? CP_World : Current==CZ_Fog ? CP_Fog :
+                       Current==CZ_Actors ? CP_Actors : Current==CZ_Tiles ? CP_Tiles : CP_Other;
+        }
         FCifTicks Gaps[CZ_Count];
         FCifTicks TilePrimTicks;
         unsigned BufferHits, TileReuse, FlatSamples;
@@ -57,6 +72,9 @@ struct FCifProfiler
                 TileLists = TileCount = EmptyFog = DynamicP8 = EarlyFills = DeferredFills = 0;
                 NativeTiles = SkippedStates = DepthQuads = Merged = SharedPoints = ReusedBlocks = RgbBytes = DynamicBytes = 0;
                 FCifCallStats Empty = {0};
+                Pass=BatchPass=CP_Other;
+                CleanDepth=HudDepth=Refreshes=0;
+                for( int p=0; p<CP_Count; p++ ) Passes[p]=Large[p]=Empty;
                 for( int j=0; j<CC_Count; j++ ) Detail[j] = Empty;
                 for( int i=0; i<CZ_Count; i++ ) Cycles[i] = Gaps[i] = 0;
         }
@@ -77,11 +95,13 @@ struct FCifProfiler
                         if( Current==CZ_Outside ) Gaps[Next]+=Delta;
                         if( Call!=CC_Count )
                         {
-                                FCifCallStats& D=Detail[Call];
-                                D.Total+=Delta;
-                                if( Delta>D.Peak ) D.Peak=Delta;
-                                D.Calls++;
-                                D.Vertices+=Vertices;
+                                Detail[Call].Add(Delta,Vertices);
+                                if( Call==CC_Reset ) Detail[CC_End].Add(Delta,0);
+                                if( Current==CZ_Prim )
+                                {
+                                        Passes[Pass].Add(Delta,Vertices);
+                                        if( Call==CC_Large ) Large[Pass].Add(Delta,Vertices);
+                                }
                         }
                 }
                 else
@@ -115,7 +135,7 @@ struct FCifScope
         ECifCall Call;
         unsigned Vertices;
         FCifScope( ECifZone Zone, ECifCall InCall=CC_Count, unsigned N=0 )
-        : Call(Zone==CZ_End ? CC_End : InCall), Vertices(N)
+        : Call(Zone==CZ_End && InCall==CC_Count ? CC_End : InCall), Vertices(N)
         {
                 Previous = GCifProfile.Active ? GCifProfile.Current : CZ_Count;
                 if( Previous != CZ_Count ) GCifProfile.Switch(Zone);

@@ -46,3 +46,18 @@ full counts capacity refusals. limited counts requests beyond the probe cap.
 failed counts attempted registration failures.
 releaseErrors counts driver release failures. During eviction, affected
 entries stay charged and hidden until cache reset or teardown.
+
+If the intro appears to freeze, first move the converted VQT files from
+System into System\VQ. Keep the original packages in place. Start through
+New Game and let the entire intro play. Note the time from the fade to
+black until the HUD appears.
+
+For a separate diagnostic run, create an empty CIFDrv.log in
+System before launching the game. Keep LogStats=1 and save both
+CIFDrv.log and DeusEx.log before restarting. The renderer appends a
+checkpoint at Flush, on the first and every 1024th precache request,
+and through the first frame following the transition. The last line
+identifies the last checkpoint reached, even if DeusEx.log was buffered.
+The request count restarts on Flush. Times are Windows uptime in ms.
+Remove CIFDrv.log before timing runs to disable synchronous writes.
+A flush alone does not discard resident textures.

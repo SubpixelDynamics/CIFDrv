@@ -243,6 +243,7 @@ private:
         INT           NoVQ;            // 2.3.4: 1 = the VQ path is OFF (experiment)
         INT           VQMips;          // 2.3.4: 1 = mip-chained VQ (experiment);
                                        // 0 = SINGLE-LEVEL VQ (SDK recipe)
+        INT           VQSubdir;        // System\VQ contains converted textures.
         INT           VQTile;          // 2.3.6: 1 = stage VQ index maps ADDRESS-TILED
                                        // and register eTexTiling=ON (the Knight demo
                                        // shipped default, TexAddrTiling=TRUE);

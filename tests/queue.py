@@ -268,6 +268,34 @@ int main(){
  assert(CifSeparateDepth(f,1,3));
  assert(z[3].z==1024.f && z[4].z==31976.25f && z[5].z==64511.f && z[12].z==64511.f);
  assert(!z[6].z && !z[9].z);
+ // A test-only draw cannot dirty the freshly cleared depth buffer.
+ quad=3;seq=draws=ends=reject=0;f.Used=f.Count=0;
+ d.UseDepthRanges=d.UseVisibilityCulling=d.UseDepthQuad=d.StatCifErrs=0;
+ GCifProfile.Active=1;
+ d.QueueCommand(C3D_ERS_Z_MODE,C3D_EZMODE_TESTON,NULL);
+ GCifProfile.BatchPass=CP_World;
+ d.QueueCommand(-1,3,tris);
+ d.QueueCommand(-3,0,NULL);
+ d.QueueCommand(C3D_ERS_Z_MODE,C3D_EZMODE_TESTON_WRITEZ,NULL);
+ GCifProfile.BatchPass=CP_Actors;
+ d.QueueCommand(-1,3,tris+3);
+ assert(f.Commands[1].Source==CP_World && f.Commands[4].Source==CP_Actors);
+ d.SubmitFrame();
+ assert(draws==2 && ends==0 && GCifProfile.CleanDepth && GCifProfile.Pass==CP_Actors);
+ f.Commands[0].Value=C3D_EZMODE_TESTON_WRITEZ;
+ seq=draws=ends=0;
+ d.SubmitFrame();
+ assert(draws==2 && ends==1);
+ assert(sizeof(FCifCommand)==8);
+ f.Used=f.Count=0;
+ d.QueueCommand(-3,0,NULL);
+ d.QueueCommand(C3D_ERS_Z_CMP_FNC,C3D_EZCMP_LEQUAL,NULL);
+ memset(tile,0,sizeof(tile));d.QueueCommand(-4,4,tile);
+ assert(CifNearTilesOnly(f,0,0));
+ f.Vertices[3].z=1.f;assert(!CifNearTilesOnly(f,0,0));
+ f.Vertices[3].z=0;f.Commands[1].Value=C3D_EZCMP_EQUAL;assert(!CifNearTilesOnly(f,0,0));
+ f.Commands[1].Value=C3D_EZCMP_LEQUAL;d.QueueCommand(-1,3,tris);
+ assert(!CifNearTilesOnly(f,0,0));
  free(f.Commands);free(f.Vertices);
  return 0;
 }

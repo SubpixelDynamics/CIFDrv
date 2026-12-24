@@ -166,13 +166,19 @@ int main(){
     assert(c.Find(99)==previous && regs==1 && c.GetStagedCount()==2);
     failUnreg=false;
     c.ProcessStaged();
-    assert(regs==1 && c.GetStagedCount()==1 && c.Find(99)->BlockOffset==previousOffset);
+    assert(regs==1 && c.GetStagedCount()==1 && c.Find(99)==previous && c.Find(99)->BlockOffset==previousOffset);
     assert(c.GetTotalBytes()==128);
     f.bRealtimeChanged=1;c.SetInFrame(1);
     assert(c.GetTexture(&f,0));c.SetInFrame(0);
     failReg=true;c.ProcessStaged();
     assert(!regs && !c.Find(99) && !c.GetTotalBytes());
     failReg=false;c.ProcessStaged();
+    assert(regs==1 && c.Find(99) && c.GetTotalBytes()==128);
+    f.bRealtimeChanged=1;c.SetInFrame(1);
+    assert(c.GetTexture(&f,0));c.SetInFrame(0);
+    failLock=1;c.ProcessStaged();
+    assert(!regs && !c.Find(99) && !c.GetTotalBytes());
+    failLock=0;c.ProcessStaged();
     assert(regs==1 && c.Find(99) && c.GetTotalBytes()==128);
     c.Exit();assert(!alive && !regs && !pals);
 
@@ -224,6 +230,22 @@ int main(){
         free(data);
     }
     const char* file="tests/Synthetic.Patch.VQT";
+    // Keep the game System directory small on FAT32. Support mixed installs.
+    {
+        char found[1024];
+        assert(CreateDirectoryA("VQ",NULL));
+        assert(CopyFileA(file,"VQ\\FolderTest.VQT",TRUE));
+        assert(CopyFileA(file,"FolderTest.VQT",TRUE));
+        assert(c.Init(1,0,0,0,0,&dd,C3D_EPF_RGB565,NULL,NULL) && c.VQSubdir);
+        assert(CifFindVQT(TEXT("FolderTest"),found,sizeof(found),NULL,0,c.VQSubdir));
+        assert(strstr(found,"\\VQ\\FolderTest.VQT"));
+        assert(DeleteFileA("VQ\\FolderTest.VQT") && RemoveDirectoryA("VQ"));
+        assert(CifFindVQT(TEXT("FolderTest"),found,sizeof(found),NULL,0,c.VQSubdir));
+        assert(!strstr(found,"\\VQ\\FolderTest.VQT"));
+        assert(DeleteFileA("FolderTest.VQT"));
+        c.Exit();
+    }
+
     C3D_BOOL mask=1;
     assert(CifLoadVQT(file,book,&count,&w,&h,offsets,sizes,&data,&bytes,&reason,0,32,32,&mask));
     assert(!mask && count==1 && w==32 && h==32 && bytes==256);

@@ -107,7 +107,13 @@ MaxTextureCacheMB=2
 UsePrecache=0
 ```
 
-Start the game normally. Passing a mission map directly to `DeusEx.exe`
+Start the game normally. Use **New Game** to play the intro and continue
+to Liberty Island. Opening the intro map directly can send you back to
+the menu instead. For a long black screen after the intro, check the
+[VQ folder layout](#vq-texture-compression) and
+[transition logging instructions](UT-Precache.txt).
+
+Passing a mission map directly to `DeusEx.exe`
 can cause a `LoadURL` crash before CIFDrv loads. To launch a specific map,
 create `System\Map.txt` containing `open 00_Training.dx` or
 `open 01_NYC_UNATCOIsland.dx`. Run this command from `System` to open the
@@ -136,9 +142,17 @@ or flashing textures.
    ```
 
 3. Check the conversion summary and review `System\UVQConv.log` for errors.
-4. Copy the generated `.VQT` files from that copy's `System` folder to the
-   matching game's `System` folder on the Windows 98 PC. Keep the original
-   texture packages.
+4. Create a `VQ` folder inside the Windows 98 game's `System` folder. Copy
+   only the generated `.VQT` files into `System\VQ`. Keep the original
+   texture packages and leave the DLL and INT in `System`.
+
+**Upgrading an existing installation?** Files directly in `System` still
+work. For Deus Ex, move the `.VQT` files into `System\VQ` with the game
+closed to keep thousands of files out of the engine's package search
+directory. Leaving duplicate files in `System` defeats this benefit.
+CIFDrv checks `System\VQ` first, then `System` for missing files.
+Look for `CIFDrv VQ: search directory` and the file count in the game log.
+If you return to main-9 or earlier, put the files back in `System`.
 
 CIFDrv always uses the original pages for Unreal font objects. If an older
 converter produced font `.VQT` files, you can leave them in place. You do
@@ -165,7 +179,10 @@ upgrading, remove individual keys to try their new defaults.
 | `UseBilinear` | 0 | Enable to smooth magnified textures. |
 | `UseMipmaps` | 0 | Enable to reduce distant shimmer on ordinary textures at the cost of texture memory. |
 
-The engine's `VolumetricLighting` switch controls fog. The separate INI
+The engine's `ShinySurfaces` setting defaults to on for reflective floors
+and mirrors. Set it to false if you prefer a faster flyby. An existing
+`ShinySurfaces=False` entry still takes precedence. `VolumetricLighting`
+controls fog and can be changed independently. The separate INI
 setting `VQMips=0` keeps converted textures at one level. Set it to 1 to
 use available VQ mip chains. `VQPlace=0` keeps VQ textures in the shared
 video memory arena. The Deus Ex example above explicitly selects separate

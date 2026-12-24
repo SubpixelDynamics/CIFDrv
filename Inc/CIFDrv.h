@@ -322,6 +322,11 @@ private:
         DWORD    FrameCounter, Presented, FlipFailures;
         INT StatFogMaps, StatSurfs, StatPolys, StatTiles, StatTexSwitches;
         INT StatBatches;         // CIF render calls this frame (lists + strips)
+#if CIFDRV_ENGINE == 2
+        DWORD TraceRequests;
+        UBOOL TracePending;
+        void TraceTransition( const char* Phase );
+#endif
         INT StatCifErrs;         // 2.3.11: CIF HAL calls with ec!=OK this frame
         INT CifErrLogged;        // 2.3.11: first-error detail lines already logged
 };

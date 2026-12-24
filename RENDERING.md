@@ -53,6 +53,13 @@ native quad path falls back to triangles for the rest of the frame if
 CIF rejects the selection or list. A driver can accept an operation
 and still render it incorrectly.
 
+With `UseDepthQuad=0`, replay skips a depth reset if all preceding draws
+since the clear explicitly disabled depth writes. It can also omit the
+last reset if only near-plane HUD tiles remain, every corner has zero
+depth, the comparison is LEQUAL and depth is not reversed. Unknown state
+keeps the reset. A recorded state change after the boundary still runs.
+The profiler reports successful skips separately for each case.
+
 `UseDepthRanges` can avoid the first mid-frame RenderEnd, depth clear
 and RenderBegin. It requires a working depth buffer with normal depth
 direction and `UseDepthQuad=0`. The first scene must occupy depths
@@ -106,10 +113,12 @@ host pointers even when the resulting texture rendered incorrectly. The
 same data in DirectDraw video memory sampled correctly. Keep each registered
 texture's storage alive until it is unregistered.
 
-An equal-size RGB replacement can take over the old VRAM allocation
-after rendering ends. If CIF refuses to unregister the old handle, leave
+An equal-size animated RGB replacement keeps the cache object, lookup
+link, VRAM block and budget charge after rendering ends. The driver still
+unregisters the old texture before any write and registers the new data
+after upload. If CIF refuses to unregister the old handle, leave
 its contents and cache entry intact. Once CIF releases the handle, the
-upload owns the block and must free it if registration fails. VQ textures
+cache removes the entry and frees its block on lock or registration failure. VQ textures
 and palette-backed entries stay on their existing paths.
 
 * Stage misses on the CPU during a frame. Register outside RenderBegin and
@@ -195,9 +204,22 @@ longer lists and `strip` covers strips. Together they account for `prim`.
 `bind` measures selecting a texture. `unbind` measures clearing the selection
 before releasing cached textures. Older builds included both in `bind`.
 `state` covers other state calls.
-`end` measures RenderEnd. `register` measures the CIF TextureReg call
+`end` measures all timed RenderEnd calls. `reset` is the subset spent
+ending a pass for a depth clear. Subtract its ticks from `end` to estimate
+the cost of the final RenderEnd. An absent `reset` line means zero calls.
+`register` measures the CIF TextureReg call
 inside texture registration. These measurements reuse the timestamps above.
 Do not add them to the frame total.
+
+Each `CIFDrv pass` line groups primitive submissions by their original
+source. `world` covers surfaces, `actors` covers Gouraud polygons,
+`fog` covers fog overlays, `tiles` includes text and menus, and `depth`
+covers depth quads. A list containing more than one source counts once
+under `mixed`. Remaining primitives appear under `other`. The renderer
+keeps the original batching and reuses the primitive timestamps.
+`largeCalls`, `largeVerts` and `largeTicksPerFrame` are the subset for
+lists with more than six vertices. Per-frame averages round down.
+`RGB cache entries refreshed` counts completed in-place cache updates.
 
 `calls` and `verts` are totals for the interval. `ticksPerFrame` is the
 average cost per frame and `peak` is the longest single call in ticks.
