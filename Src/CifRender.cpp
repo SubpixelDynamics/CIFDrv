@@ -346,7 +346,7 @@ void UCIFRenderDevice::SetOptionDefaults( BITFIELD Enabled )
         NoVQ               = 0;
         VQMips             = 0;
         VQModulate         = 1;
-        WorldLightFloor    = 15;
+        WorldLightFloor    = 35;
         VQTile             = 0;
         FlipZ              = 0;
         FlipY              = 0;

@@ -38,4 +38,4 @@ Description=Tile eligible VQ textures for the Rage Pro. Default off. Disable if 
 
 [CIFDrv.CIFRenderDevice.WorldLightFloor]
 Caption=World light floor
-Description=Percentage of unlit colour retained on lightmapped world surfaces, from 0 to 100. Default 15.
+Description=Percentage of unlit colour retained on lightmapped world surfaces, from 0 to 100. Default 35.

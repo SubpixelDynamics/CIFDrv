@@ -171,7 +171,7 @@ upgrading, remove individual keys to try their new defaults.
 
 | Setting | Default | When to change it |
 | --- | --- | --- |
-| `WorldLightFloor` | 15 | Raise this percentage to reveal more shadow detail, or lower it for deeper shadows. |
+| `WorldLightFloor` | 35 | Raise this percentage to reveal more shadow detail, or lower it for deeper shadows. |
 | `UseLightmaps` | 1 | Disable for a full-bright lighting comparison. |
 | `VolumetricLighting` | 1 | Disable to turn off fog effects. |
 | `ShinySurfaces` | 1 | Disable to skip reflections on floors and mirrors. |
@@ -229,7 +229,7 @@ Change these settings under `[CIFDrv.CIFRenderDevice]` and restart the game.
 | --- | --- |
 | Textures are missing, black or flashing | Check that `NoVQ=0` and the matching `.VQT` files are in the game's `System` folder. On a 4 MB card, keep VQ enabled and [check the conversion](#vq-texture-compression). |
 | UT stops while loading a map | Set `UsePrecache=0` to disable experimental texture precaching. UT may still display **PRECACHING**. See the [UT diagnostics](UT-Precache.txt) for log details. |
-| Dark areas look too bright | Set `WorldLightFloor=0` to remove the minimum brightness on lightmapped surfaces. The default is `15`. |
+| Dark areas look too bright | Set `WorldLightFloor=0` to remove the minimum brightness on lightmapped surfaces. The default is `35`. |
 | Volumetric fog affects performance | Set `VolumetricLighting=0` to disable the fog pass. |
 
 For per-frame CPU timings, see [Cycle profiling](RENDERING.md#cycle-profiling).

@@ -126,7 +126,7 @@ int main(){
   config.supplied=j;config.level=j==1?0:(j==2?-1:101);
 '''+init+reads+r'''
   if(!j){
-   assert(UseLightmaps==1 && VQModulate==1 && WorldLightFloor==15);
+   assert(UseLightmaps==1 && VQModulate==1 && WorldLightFloor==35);
    assert(UseMipmaps && !UseBlitPresent && VQPlace && !VQTile && !VQMips);
    assert(!UseBilinear && ShinySurfaces && VolumetricLighting);
   }
