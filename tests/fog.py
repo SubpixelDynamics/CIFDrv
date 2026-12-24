@@ -37,12 +37,12 @@ void UCIFRenderDevice::CifRenderList(C3D_VLIST v,int n){
   assert(p->r==120 && p->g==40 && p->b==20 && p->a==128);
  }else{
   assert(State.TMapEnable);
+  assert(fabs(p->r-64)<.01 && fabs(p->g-128)<.01 && fabs(p->b-32)<.01);
   if(draws==4 || draws==5){
-   assert(fabs(p->r-64)<.01 && fabs(p->g-128)<.01 && fabs(p->b-32)<.01);
    assert(State.ZMode==C3D_EZMODE_TESTON);
    assert(State.BlendSrc==(draws==4?C3D_EASRC_ONE:C3D_EASRC_DSTCLR));
    assert(State.BlendDst==(draws==4?C3D_EADST_INVSRCCLR:C3D_EADST_SRCCLR));
-  }else assert(p->r==255 && p->g==255 && p->b==255);
+  }else assert(State.BlendDst==C3D_EADST_ZERO);
  }
  draws++;
 }

@@ -331,23 +331,23 @@ void UCIFRenderDevice::SetOptionDefaults( BITFIELD Enabled )
         Coronas              = Enabled;
         HighDetailActors     = Enabled;
         UseBilinear        = 0;
-        UseMipmaps         = 0;
+        UseMipmaps         = Enabled;
         UsePrecache        = 1;
         EarlyColorClear    = 0;
         UseQuadLists       = 0;
         UseVisibilityCulling = 0;
         UseDepthRanges     = 0;
         UseDepthQuad       = 0;
-        UseBlitPresent     = Enabled;
+        UseBlitPresent     = 0;
         UseVSync           = 1;
         UseDither          = Enabled;
         UseLightmaps       = Enabled;
-        // Single-level tiled VQ with vertex lighting and a 1% world light floor.
+        // Linear, single-level VQ with vertex lighting.
         NoVQ               = 0;
         VQMips             = 0;
         VQModulate         = 1;
-        WorldLightFloor    = 1;
-        VQTile             = Enabled;
+        WorldLightFloor    = 15;
+        VQTile             = 0;
         FlipZ              = 0;
         FlipY              = 0;
         // 2.2.4 (GFX1 round): texture data MUST live in local video memory -
@@ -393,7 +393,7 @@ UCIFRenderDevice::UCIFRenderDevice()
         LogStats           = 1;
         LogStatsInterval   = 64;
         LogSpam            = 0;
-        VQPlace            = 0;
+        VQPlace            = 1;
 #if CIFDRV_ENGINE == 2
         TracePending = 0;
         TraceRequests = 0;
@@ -2329,13 +2329,13 @@ void UCIFRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surf
         FLOAT UMult  = 1.0f / (Surface.Texture->UScale * Surface.Texture->USize);
         FLOAT VMult  = 1.0f / (Surface.Texture->VScale * Surface.Texture->VSize);
 
-        // Palette entries were stretched to MaxColor at upload. Undo
-        // that stretch before using source colour as a blend factor.
-        FColor* Norm = Surface.Texture->Format==TEXF_P8 && (!Tex->bVQ || VQModulate)
-                && (Surface.PolyFlags & (PF_Translucent|PF_Modulated|PF_Highlighted))
+        // UVQConv and the RGB fallback both stretch P8 channels independently.
+        // Restore the palette proportions for every modulated world texture.
+        const FColor* Norm = Surface.Texture->Format==TEXF_P8 && (!Tex->bVQ || VQModulate)
                 ? Surface.Texture->MaxColor : NULL;
+        const UBOOL Blended = Surface.PolyFlags & (PF_Translucent|PF_Modulated|PF_Highlighted);
         FTextureInfo* Fog = SupportsFogMaps ? Surface.FogMap : NULL;
-        FTextureInfo* LM = (UseLightmaps && WorldLightFloor<100 && !(Surface.PolyFlags & PF_Unlit)
+        FTextureInfo* LM = (UseLightmaps && !(Surface.PolyFlags & PF_Unlit)
                 && (!Tex->bVQ || VQModulate)) ? Surface.LightMap : NULL;
         FCifLightmap FogMap;
         FLOAT FogUPan=0, FogVPan=0;
@@ -2369,6 +2369,14 @@ void UCIFRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surf
                 else if( LM && (!LM->USize || !LM->VSize || !LM->UScale || !LM->VScale
                         || !CifPrepareLightmap(LM,Map)) )
                         LM=NULL;
+                // Only opaque, lightmapped P8 surfaces need the second factor of
+                // two. Blends use the source colour itself as a blend factor.
+                const UBOOL DoubleLight = !Pass && Norm && !Blended && LM && LM->Format==TEXF_RGBA7;
+                const FLOAT Unit = DoubleLight ? 2.f/255.f : 1.f/255.f;
+                const FLOAT ScaleR = Norm ? (Norm->R ? Norm->R : 255)*Unit : 1.f;
+                const FLOAT ScaleG = Norm ? (Norm->G ? Norm->G : 255)*Unit : 1.f;
+                const FLOAT ScaleB = Norm ? (Norm->B ? Norm->B : 255)*Unit : 1.f;
+                if( !Pass && WorldLightFloor==100 ) LM=NULL;
                 const FLOAT LightWeight = (100 - WorldLightFloor) * 0.01f;
                 FLOAT LUPan=0, LVPan=0, LUMult=0, LVMult=0;
                 if( LM )
@@ -2504,9 +2512,9 @@ void UCIFRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surf
                                         {
                                                 if( Norm )
                                                 {
-                                                        if(Norm->R) V->r *= Norm->R*(1.f/255.f);
-                                                        if(Norm->G) V->g *= Norm->G*(1.f/255.f);
-                                                        if(Norm->B) V->b *= Norm->B*(1.f/255.f);
+                                                        V->r *= ScaleR;
+                                                        V->g *= ScaleG;
+                                                        V->b *= ScaleB;
                                                 }
                                                 V->a = (Surface.PolyFlags & PF_Translucent) ? 128.0f : 255.0f;
                                                 // An oversized ring can miss the fog buffer before a
@@ -2562,7 +2570,41 @@ void UCIFRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surf
                                         StatFogMaps++;
                                 }
                         }
+                        // CIF modulation is limited to 255. Split only visible
+                        // overbright polygons into two equal contributions, preserving
+                        // smooth interpolation, masking and the original depth test.
+                        UBOOL Repeat = 0;
+                        if( DoubleLight )
+                        {
+                                for( i=0; i<NC; i++ )
+                                {
+                                        const C3D_VTCF& P = ScreenClipped[i];
+                                        if( P.r>255.f || P.g>255.f || P.b>255.f )
+                                        {
+                                                Repeat=1;
+                                                break;
+                                        }
+                                }
+                                if( Repeat )
+                                {
+                                        if( ScreenClipped!=Verts )
+                                                appMemcpy(Verts,ScreenClipped,NC*sizeof(*Verts));
+                                        for( i=0; i<NC; i++ )
+                                        {
+                                                Verts[i].r *= 0.5f;
+                                                Verts[i].g *= 0.5f;
+                                                Verts[i].b *= 0.5f;
+                                        }
+                                        ScreenClipped=Verts;
+                                }
+                        }
                         SubmitTriangles( C3D_EPRIM_TRI, NC, ScreenClipped );
+                        if( Repeat )
+                        {
+                                SetBlend(C3D_EASRC_ONE,C3D_EADST_ONE);
+                                SubmitTriangles( C3D_EPRIM_TRI, NC, ScreenClipped );
+                                SetBlend(C3D_EASRC_ONE,C3D_EADST_ZERO);
+                        }
 
                         // UnrealEd selection highlight (OpenGLDrv parity).
                         if( !Pass && (Surface.PolyFlags & PF_Selected) && GIsEditor )

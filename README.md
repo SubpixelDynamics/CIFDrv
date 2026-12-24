@@ -44,7 +44,7 @@ The release includes `SHA256SUMS.txt` for checking the downloads.
 
 Use these settings in `System\Unreal.ini` for 640×480 fullscreen on a 4 MB card.
 The 225f build has passed short tests of the opening flyby and Vortex2 in
-86Box. It still needs testing on a physical Rage Pro.
+86Box. A tester also ran the 225f flyby on a physical Rage Pro.
 
 ```ini
 [Engine.Engine]
@@ -87,7 +87,8 @@ UsePrecache=1
 
 Use the **UT432-DeusEx** ZIP and edit `System\DeusEx.ini`. These settings
 worked in Training and on Liberty Island in 86Box with Windows 98 and a
-4 MB Rage Pro. Physical hardware and other Deus Ex versions are unverified.
+4 MB Rage Pro. A tester reached Training on a physical Rage Pro but reported
+a freeze after the intro. Other Deus Ex versions remain unverified.
 
 ```ini
 [Engine.Engine]
@@ -170,27 +171,31 @@ upgrading, remove individual keys to try their new defaults.
 
 | Setting | Default | When to change it |
 | --- | --- | --- |
-| `VQTile` | 1 | Turn off if converted textures appear scrambled. Small mip levels use linear storage automatically. |
-| `UseBlitPresent` | 1 | Set to 0 for page flipping if you see tearing or copying frames is slower on your card. |
-| `MaxTextureCacheMB` | 2 | Keep this budget at 640×480 on a 4 MB board. Zero removes the soft limit. |
+| `WorldLightFloor` | 15 | Raise this percentage to reveal more shadow detail, or lower it for deeper shadows. |
 | `UseLightmaps` | 1 | Disable for a full-bright lighting comparison. |
-| `WorldLightFloor` | 1 | Raise this percentage to brighten dark surfaces. The previous value was 35. |
+| `VolumetricLighting` | 1 | Disable to turn off fog effects. |
+| `ShinySurfaces` | 1 | Disable to skip reflections on floors and mirrors. |
 | `UseDither` | 1 | Disable if the 16-bit colour pattern bothers you. |
 | `UseBilinear` | 0 | Enable to smooth magnified textures. |
-| `UseMipmaps` | 0 | Enable to reduce distant shimmer on ordinary textures at the cost of texture memory. |
+| `UseMipmaps` | 1 | Disable if ordinary textures look blurry or texture memory runs low. |
+| `VQMips` | 0 | Enable to use available mip chains on converted textures. |
+| `VQTile` | 0 | Enable to try tiled VQ index maps on your card. Turn off if textures look scrambled. |
+| `VQPlace` | 1 | Use separate DirectDraw surfaces for eligible VQ textures. Set to 0 to use the shared video memory arena for all textures. |
+| `MaxTextureCacheMB` | 2 | Keep this budget at 640�480 on a 4 MB board. Zero removes the soft limit. |
+| `UseBlitPresent` | 0 | Enable to try copying frames to the screen if page flipping is slow on your card. |
 
-The engine's `ShinySurfaces` setting defaults to on for reflective floors
-and mirrors. Set it to false if you prefer a faster flyby. An existing
-`ShinySurfaces=False` entry still takes precedence. `VolumetricLighting`
-controls fog and can be changed independently. The separate INI
-setting `VQMips=0` keeps converted textures at one level. Set it to 1 to
-use available VQ mip chains. `VQPlace=0` keeps VQ textures in the shared
-video memory arena. The Deus Ex example above explicitly selects separate
-surfaces with `VQPlace=1` to match the tested configuration.
+CIFDrv restores the original palette colours for both VQ and ordinary
+world textures. Existing VQ files work without reconversion. Bright
+lightmapped surfaces can take an extra draw to preserve highlights.
 
-Look for `DirectDraw Blt succeeded` in the log. If the driver reports
-that it cannot blit, CIFDrv falls back to flipping until the next mode
-change or restart. `UseVSync` applies only to flips.
+`UseMipmaps` and `VQMips` are independent. The defaults reduce shimmer on
+distant ordinary textures and keep converted VQ textures at one level.
+If DirectDraw cannot allocate a separate surface for a VQ texture,
+CIFDrv falls back to the shared arena.
+
+With `UseBlitPresent=1`, look for `DirectDraw Blt succeeded` in the log.
+If the driver cannot blit, CIFDrv falls back to flipping until the next
+mode change or restart. `UseVSync` applies only to flips.
 
 ## Experimental rendering options
 
@@ -224,7 +229,7 @@ Change these settings under `[CIFDrv.CIFRenderDevice]` and restart the game.
 | --- | --- |
 | Textures are missing, black or flashing | Check that `NoVQ=0` and the matching `.VQT` files are in the game's `System` folder. On a 4 MB card, keep VQ enabled and [check the conversion](#vq-texture-compression). |
 | UT stops while loading a map | Set `UsePrecache=0` to disable experimental texture precaching. UT may still display **PRECACHING**. See the [UT diagnostics](UT-Precache.txt) for log details. |
-| Dark areas look too bright | Set `WorldLightFloor=0` to remove the minimum brightness on lightmapped surfaces. The default is `1`. |
+| Dark areas look too bright | Set `WorldLightFloor=0` to remove the minimum brightness on lightmapped surfaces. The default is `15`. |
 | Volumetric fog affects performance | Set `VolumetricLighting=0` to disable the fog pass. |
 
 For per-frame CPU timings, see [Cycle profiling](RENDERING.md#cycle-profiling).

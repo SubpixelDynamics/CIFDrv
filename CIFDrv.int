@@ -14,11 +14,11 @@ Description=Smooth magnified textures. Disabled by default.
 
 [CIFDrv.CIFRenderDevice.UseMipmaps]
 Caption=Use non-VQ mipmaps
-Description=Upload engine mip chains and let the hardware mip-filter. Reduces distant-surface shimmer and costs texture memory.
+Description=Reduce distant shimmer on ordinary textures. Uses more texture memory. Default on.
 
 [CIFDrv.CIFRenderDevice.UseBlitPresent]
 Caption=Copy frames to the screen
-Description=Use a DirectDraw blit instead of flipping. May cause tearing and use more video memory bandwidth. Default on.
+Description=Use a DirectDraw blit instead of flipping. May cause tearing and use more video memory bandwidth. Default off.
 
 [CIFDrv.CIFRenderDevice.UseDither]
 Caption=Use dithering
@@ -34,8 +34,8 @@ Description=Texture budget in MB. The default is 2. Zero disables the soft limit
 
 [CIFDrv.CIFRenderDevice.VQTile]
 Caption=Tile VQ index maps
-Description=Tile eligible VQ textures for the Rage Pro. Disable if textures look scrambled.
+Description=Tile eligible VQ textures for the Rage Pro. Default off. Disable if textures look scrambled.
 
 [CIFDrv.CIFRenderDevice.WorldLightFloor]
 Caption=World light floor
-Description=Percentage of unlit colour retained on lightmapped world surfaces, from 0 to 100. Default 1.
+Description=Percentage of unlit colour retained on lightmapped world surfaces, from 0 to 100. Default 15.

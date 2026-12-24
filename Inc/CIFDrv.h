@@ -58,14 +58,14 @@ class UCIFRenderDevice : public URenderDevice
 public:
         // --- Configuration ([CIFDrv.CIFRenderDevice] in the game .ini) ---
         BITFIELD UseBilinear;         // Smooth magnified textures.
-        BITFIELD UseMipmaps;          // register engine mip chains (default 0)
+        BITFIELD UseMipmaps;          // register engine mip chains (default 1)
         BITFIELD UsePrecache;         // Allow UT432 to pre-load VQ textures.
         BITFIELD UseQuadLists;
         BITFIELD UseVisibilityCulling;
         BITFIELD UseDepthRanges;
         BITFIELD UseDepthQuad;
         BITFIELD EarlyColorClear;
-        BITFIELD UseBlitPresent;      // copy back to primary (default 1)
+        BITFIELD UseBlitPresent;      // copy back to primary (default 0)
         BITFIELD UseVSync;            // vblank-synced flip (default 1)
         BITFIELD UseDither;           // CIF dithering (default 1)
         BITFIELD UseLightmaps;        // per-vertex lightmap sampling (default 1)

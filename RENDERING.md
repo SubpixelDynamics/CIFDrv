@@ -91,6 +91,18 @@ shaded vertex when two polygons reference the same engine point. The
 32-slot table checks pointer identity and resets for each facet. Near-plane
 intersections bypass it. A light floor of 100 skips base lighting samples.
 
+The world pass restores each P8 channel from the texture's `MaxColor`
+after VQ or RGB palette expansion. Unlit surfaces also need this correction.
+Disabling `VQModulate` bypasses vertex colour on VQ textures.
+
+For opaque and masked P8 surfaces with an RGBA7 lightmap, double the
+light intensity after applying the light floor. If a visible vertex then
+exceeds 255, draw the polygon twice at half intensity, adding the second
+pass with ONE and ONE. This preserves interpolation across bright areas
+at the cost of an extra draw. Restore opaque blending before the next
+polygon. Translucent, modulated and highlighted surfaces keep their
+original blend intensity.
+
 Draw all base polygons of a facet before its fog overlay. Defer the
 fog state change until the first visible ring with a nonzero RGBA
 component. Fog uses ONE and INVSRCALPHA with depth writes disabled.
