@@ -91,8 +91,11 @@ shaded vertex when two polygons reference the same engine point. The
 32-slot table checks pointer identity and resets for each facet. Near-plane
 intersections bypass it. A light floor of 100 skips base lighting samples.
 
-The world pass restores each P8 channel from the texture's `MaxColor`
-after VQ or RGB palette expansion. Unlit surfaces also need this correction.
+World surfaces, actors and UI tiles restore each P8 channel from the
+texture's `MaxColor` after VQ or RGB palette expansion. For actors and
+tiles, multiply the clamped light or tint by each channel maximum.
+A missing maximum or a zero channel keeps the full 255 range. Alpha and
+the separate fog overlay retain their original values.
 Disabling `VQModulate` bypasses vertex colour on VQ textures.
 
 For opaque and masked P8 surfaces with an RGBA7 lightmap, double the

@@ -2277,6 +2277,13 @@ static INT CifClipNearCpx( const FCifCpxVert* In, INT NIn, FCifCpxVert* Out )
         return NOut;
 }
 
+// Both the VQ encoder and the RGB fallback normalize P8 channels.
+// Restore their ranges only when the texture uses vertex modulation.
+static FORCEINLINE const FColor* CifPaletteMax( const FTextureInfo& Info, const FCifTexture* Tex, UBOOL ModulateVQ )
+{
+        return Info.Format==TEXF_P8 && (!Tex->bVQ || ModulateVQ) ? Info.MaxColor : NULL;
+}
+
 // Texture acquisition used by every draw path.  A realtime-changed texture
 // (scripted water, flame, flash) is destroyed and re-registered; because
 // ATI3DCIF_TextureUnreg frees the texture memory the hardware may still
@@ -2329,10 +2336,7 @@ void UCIFRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surf
         FLOAT UMult  = 1.0f / (Surface.Texture->UScale * Surface.Texture->USize);
         FLOAT VMult  = 1.0f / (Surface.Texture->VScale * Surface.Texture->VSize);
 
-        // UVQConv and the RGB fallback both stretch P8 channels independently.
-        // Restore the palette proportions for every modulated world texture.
-        const FColor* Norm = Surface.Texture->Format==TEXF_P8 && (!Tex->bVQ || VQModulate)
-                ? Surface.Texture->MaxColor : NULL;
+        const FColor* Norm = CifPaletteMax( *Surface.Texture, Tex, VQModulate );
         const UBOOL Blended = Surface.PolyFlags & (PF_Translucent|PF_Modulated|PF_Highlighted);
         FTextureInfo* Fog = SupportsFogMaps ? Surface.FogMap : NULL;
         FTextureInfo* LM = (UseLightmaps && !(Surface.PolyFlags & PF_Unlit)
@@ -2700,6 +2704,10 @@ void UCIFRenderDevice::DrawGouraudPolygon( FSceneNode* Frame, FTextureInfo& Info
         // Match the world modulation setting.
         SetTMapLight( ( Tex->bVQ && !VQModulate ) ? C3D_ETL_NONE : C3D_ETL_MODULATE );
 
+        const FColor* Norm = CifPaletteMax( Info, Tex, VQModulate );
+        const FLOAT MaxR = Norm && Norm->R ? Norm->R : 255.f;
+        const FLOAT MaxG = Norm && Norm->G ? Norm->G : 255.f;
+        const FLOAT MaxB = Norm && Norm->B ? Norm->B : 255.f;
         FLOAT UMult = 1.0f / (Info.UScale * Info.USize);
         FLOAT VMult = 1.0f / (Info.VScale * Info.VSize);
 
@@ -2715,9 +2723,9 @@ void UCIFRenderDevice::DrawGouraudPolygon( FSceneNode* Frame, FTextureInfo& Info
                 V->x = Pr.X;  V->y = Pr.Y;  V->z = Pr.Z;  V->w = Pr.W;
                 V->s = P->U * UMult * Pr.W;
                 V->t = P->V * VMult * Pr.W;
-                V->r = Clamp( P->Light.X, 0.f, 1.f ) * 255.0f;
-                V->g = Clamp( P->Light.Y, 0.f, 1.f ) * 255.0f;
-                V->b = Clamp( P->Light.Z, 0.f, 1.f ) * 255.0f;
+                V->r = Clamp( P->Light.X, 0.f, 1.f ) * MaxR;
+                V->g = Clamp( P->Light.Y, 0.f, 1.f ) * MaxG;
+                V->b = Clamp( P->Light.Z, 0.f, 1.f ) * MaxB;
                 if( PolyFlags & PF_Translucent )
                 {
                         // Per-vertex translucency from the engine's light W channel.
@@ -2869,9 +2877,10 @@ void UCIFRenderDevice::DrawTile( FSceneNode* Frame, FTextureInfo& Info, FLOAT X,
         FLOAT Oy = (FLOAT) Frame->YB;
 
         C3D_VTCF Q[4];
-        const FLOAT R=Clamp(Color.X,0.f,1.f)*255.f;
-        const FLOAT G=Clamp(Color.Y,0.f,1.f)*255.f;
-        const FLOAT B=Clamp(Color.Z,0.f,1.f)*255.f;
+        const FColor* Norm = CifPaletteMax( Info, Tex, VQModulate );
+        const FLOAT R=Clamp(Color.X,0.f,1.f)*(Norm && Norm->R ? Norm->R : 255.f);
+        const FLOAT G=Clamp(Color.Y,0.f,1.f)*(Norm && Norm->G ? Norm->G : 255.f);
+        const FLOAT B=Clamp(Color.Z,0.f,1.f)*(Norm && Norm->B ? Norm->B : 255.f);
         Q[0].x=Q[3].x=CX0+Ox; Q[1].x=Q[2].x=CX1+Ox;
         Q[0].y=Q[1].y=CY0+Oy; Q[2].y=Q[3].y=CY1+Oy;
         Q[0].s=Q[3].s=CU*UMult*W; Q[1].s=Q[2].s=(CU+CUL)*UMult*W;

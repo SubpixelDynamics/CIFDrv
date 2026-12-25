@@ -57,12 +57,43 @@ int main(){
         C3D_VTCF& a=captured[i];C3D_VTCF& b=captured[i+6];
         assert(a.x==b.x && a.y==b.y && a.z==b.z && a.w==b.w && b.a==255);
     }
+    // The same palette scale applies to both RGB and VQ, including
+    // generated near-plane vertices. Zero maxima leave a channel intact.
+    FColor scale={0,60,200,255};
+    FPlane tint={.5f,1.f,.25f,.75f};
+    tex.MaxColor=&scale;
+    for(int mode=0;mode<4;mode++){
+        tex.Format=mode==3 ? TEXF_RGBA8 : TEXF_P8;
+        d.tex.bVQ=mode==1 || mode==2;
+        d.VQModulate=mode!=2;
+        const float red=mode<2 ? 100.f : 127.5f;
+        const float green=mode<2 ? 60.f : 255.f;
+        for(int k=0;k<3;k++)p[k].Light=tint;
+        calls=0;
+        d.DrawGouraudPolygon(&scene,tex,ring,3,PF_RenderFog,NULL);
+        d.FlushBatch();
+        assert(calls==2);
+        for(int v=0;v<6;v++){
+            C3D_VTCF& base=captured[v];
+            C3D_VTCF& fog=captured[v+6];
+            assert(base.r==red && base.g==green && base.b==63.75f && base.a==255);
+            assert(fog.r==255 && fog.g==255 && fog.b==255 && fog.a==255);
+        }
+        calls=0;
+        d.DrawTile(&scene,tex,-2,0,8,8,0,0,8,8,NULL,1,tint,white,PF_Masked);
+        d.FlushBatch();
+        assert(calls==1 && captured[0].r==red && captured[0].g==green);
+        assert(captured[0].b==63.75f && captured[0].a==255);
+    }
+    tex.Format=TEXF_P8;
+    d.tex.bVQ=d.VQModulate=1;
     FCifFrame packet={0};
     d.Recording=1;d.Pending=&packet;
     GCifProfile.Active=1;
     d.DrawTile(&scene,tex,0,0,8,8,0,0,8,8,NULL,1,white,white,0);
     d.DrawTile(&scene,tex,8,0,8,8,8,0,8,8,NULL,1,white,white,0);
     assert(packet.Used==8 && GCifProfile.TileReuse==1 && packet.Vertices[4].s==.125f);
+    assert(packet.Vertices[0].r==200 && packet.Vertices[4].g==60);
     tex.UScale=2;
     d.DrawTile(&scene,tex,16,0,8,8,8,0,8,8,NULL,1,white,white,0);
     assert(GCifProfile.TileReuse==1 && packet.Vertices[8].s==.0625f);
