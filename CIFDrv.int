@@ -10,7 +10,15 @@ Description=ATI 3D CIF renderer. Use the matching DLL for Unreal 225f, Unreal 22
 
 [CIFDrv.CIFRenderDevice.UseBilinear]
 Caption=Use bilinear filtering
-Description=Smooth magnified textures. Disabled by default.
+Description=Smooth magnified non-VQ textures. Disabled by default.
+
+[CIFDrv.CIFRenderDevice.UseVQBilinear]
+Caption=Use VQ bilinear filtering
+Description=Smooth converted VQ textures. Disable to try a sharper image. Default on.
+
+[CIFDrv.CIFRenderDevice.WorldGamma]
+Caption=World lighting gamma
+Description=Adjust midtones on lightmapped world surfaces. Range 50 to 200. Default 100. Higher values brighten midtones.
 
 [CIFDrv.CIFRenderDevice.UseMipmaps]
 Caption=Use non-VQ mipmaps
@@ -22,11 +30,19 @@ Description=Use a DirectDraw blit instead of flipping. May cause tearing and use
 
 [CIFDrv.CIFRenderDevice.UseDither]
 Caption=Use dithering
-Description=CIF dithering state (C3D_ERS_DITHER_EN). Softens 16bpp color banding.
+Description=Keep on to reduce banding and blotchy shadows in 16-bit colour.
 
 [CIFDrv.CIFRenderDevice.UseLightmaps]
 Caption=Use lightmaps
 Description=Sample the engine's lightmaps per-vertex on the CPU (Gouraud lighting). Off = full-brightness world geometry.
+
+[CIFDrv.CIFRenderDevice.UseAdaptiveLighting]
+Caption=Use adaptive lighting
+Description=Sample extra lighting on large surfaces to improve shadows. Requires lightmaps. Default off.
+
+[CIFDrv.CIFRenderDevice.UseDetailTextures]
+Caption=Use detail textures
+Description=Show extra texture detail up close. Uses more video memory and can reduce frame rate. Default off.
 
 [CIFDrv.CIFRenderDevice.MaxTextureCacheMB]
 Caption=Texture cache (MB)

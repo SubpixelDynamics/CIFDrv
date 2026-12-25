@@ -99,6 +99,19 @@ int main(){
     assert(GCifProfile.TileReuse==1 && packet.Vertices[8].s==.0625f);
     d.DrawTile(&scene,tex,16,0,8,8,8,0,8,8,NULL,1,white,white,PF_NoSmooth);
     assert(GCifProfile.TileReuse==1);
+    d.Recording=0;d.bHasZBuffer=1;d.BatchNumTris=0;calls=0;
+    d.DrawGouraudPolygon(&scene,tex,ring,3,PF_RenderFog|PF_Masked,NULL);
+    d.FlushBatch();
+    assert(calls==2 && d.State.ZCmp==C3D_EZCMP_EQUAL);
+    assert(!d.State.TMapEnable && d.State.TexOp==C3D_ETEXOP_NONE);
+    for(int m=0;m<2;m++)for(int smooth=0;smooth<2;smooth++){
+        d.UseMipmaps=0;d.UseVQBilinear=smooth;d.UseBilinear=!smooth;d.tex.bMipMapped=m;
+        d.SetupFilter(&d.tex,0);
+        assert(d.State.Filter==(m?(smooth?C3D_ETFILT_MIPLIN_MAG2BY2:C3D_ETFILT_MIPLIN_MAGPNT):
+                          (smooth?C3D_ETFILT_MIN2BY2_MAG2BY2:C3D_ETFILT_MINPNT_MAGPNT)));
+        d.SetupFilter(&d.tex,PF_NoSmooth);
+        assert(d.State.Filter==C3D_ETFILT_MINPNT_MAGPNT);
+    }
     free(packet.Vertices);free(packet.Commands);
     return 0;
 }

@@ -106,6 +106,23 @@ at the cost of an extra draw. Restore opaque blending before the next
 polygon. Translucent, modulated and highlighted surfaces keep their
 original blend intensity.
 
+With `UseAdaptiveLighting=1`, opaque lightmapped polygons covering at
+least 1,024 square pixels get one extra lightmap sample at the mean of
+their clipped screen vertices. Recover map coordinates from the summed
+perspective attributes. If any corrected channel differs from the mean
+vertex colour by at least 16, emit a fan around that point. The two extra
+triangles leave the outer edges unchanged. Masked and blended surfaces
+keep the original fan. `WorldGamma` uses a 256-entry curve with linear
+interpolation, computed on mode setup. A value of 100 bypasses it.
+
+`UseDetailTextures=1` draws the engine's detail map after the opaque
+base and before fog. Reuse the projected fan with equal depth testing
+and no depth writes. The layer fades from full strength at 96 view-space
+units to zero at 380. DSTCLR and INVSRCALPHA multiply the destination by
+`1 + fade * (detail - 0.5)`, leaving mid-grey neutral. If the detail map
+is unavailable, the base still draws. The log reports cumulative
+`refined` and `detail` polygon counts when either option is active.
+
 Draw all base polygons of a facet before its fog overlay. Defer the
 fog state change until the first visible ring with a nonzero RGBA
 component. Fog uses ONE and INVSRCALPHA with depth writes disabled.
@@ -117,6 +134,7 @@ and texture coordinates within that facet. Fog uses its own pan and scale.
 Polygons crossing the near plane or exceeding the scratch space use the
 regular projection path. Both paths clip to the viewport after shading.
 
+For masked actors, fog tests equal depth against the surviving base fragments.
 For actor fog, reuse the projected base ring before screen clipping.
 The clipping routine must leave its input unchanged. Tiles use the original
 UV span on each unclipped axis and adjust only the clipped axes.
@@ -161,6 +179,10 @@ RGBA7 or RGBA8 to RGB565 or RGB1555, and from RGB565 to RGB1555. Each loop
 ends with `EMMS` before returning to code that uses x87 floating point.
 The scalar path handles smaller mips, leftover texels and CPUs without MMX.
 Palette lookups, RGB565 copies and VQT decoding keep their existing paths.
+When an ordinary mip chain ends early, average each 2x2 group in the
+previous converted level. Duplicate samples on a one-texel axis. For a
+masked upload, average the visible texels only and retain coverage when
+at least half the group is visible. Keep supplied mip levels unchanged.
 
 The cache can retain up to four released RGB staging buffers totalling
 at most 256 KiB in system memory. Reuse requires an exact size match. Converted texels

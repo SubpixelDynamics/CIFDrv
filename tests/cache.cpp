@@ -98,7 +98,47 @@ static void checkPalette(){
     }
 }
 
+static void checkMipFilter(){
+    // Compare packed four-way averaging with independent channel sums.
+    DWORD seed=37;
+    for(int fmt=0;fmt<2;fmt++){
+        for(int step=0;step<65536;step++){
+            WORD src[4],result;
+            int r=2,g=2,b=2,alpha=2,shift=fmt?11:10;
+            for(int i=0;i<4;i++){
+                seed=seed*1664525u+1013904223u;
+                src[i]=(WORD)(seed>>16);
+                r+=(src[i]>>shift)&31;g+=(src[i]>>5)&(fmt?63:31);
+                b+=src[i]&31;alpha+=src[i]>>15;
+            }
+            CifSynthMipDisplay(src,2,2,&result,fmt?C3D_ETF_RGB565:C3D_ETF_RGB1555,0,0);
+            assert(result==((r/4<<shift)|(g/4<<5)|(b/4)|(fmt?0:alpha/4<<15)));
+        }
+    }
+    WORD a[]={0,0x7fff,0x7fff,0},b[]={0x7fff,0,0,0x7fff};
+    WORD c[]={0xffff,0,0xffff,0},out[2];
+    CifSynthMipDisplay(a,2,2,out,C3D_ETF_RGB1555,0,0);
+    CifSynthMipDisplay(b,2,2,out+1,C3D_ETF_RGB1555,0,0);
+    assert(out[0]==0x4210 && out[1]==out[0]);
+    CifSynthMipDisplay(c,1,4,out,C3D_ETF_RGB565,0,0);
+    assert(out[0]==0x8410 && out[1]==out[0]);
+    CifSynthMipDisplay(c,4,1,out,C3D_ETF_RGB1555,1,0);
+    assert(out[0]==0xffff && out[1]==0xffff);
+    c[0]=0;
+    CifSynthMipDisplay(c,2,2,out,C3D_ETF_RGB1555,1,0);
+    assert(!out[0]);
+    CifSynthMipDisplay(c,2,2,out,C3D_ETF_RGB565,1,0);
+    assert(!out[0]);
+    WORD key[]={0xf800,0xf800,0x001f,0x001f};
+    CifSynthMipDisplay(key,2,2,out,C3D_ETF_RGB565,1,0xf800);
+    assert(out[0]==0x001f);
+    WORD odd[9]={0};
+    out[1]=0x1234;
+    CifSynthMipDisplay(odd,3,3,out,C3D_ETF_RGB1555,0,0);
+    assert(out[0]==0 && out[1]==0x1234);
+}
 int main(){
+    checkMipFilter();
     checkPalette();
     checkRGB16();
 #if defined(_MSC_VER) && defined(_M_IX86)

@@ -14,6 +14,14 @@ void UCIFRenderDevice::CifRenderList(C3D_VLIST v,int n){
  assert(State.TMapLight==(expectedMod?C3D_ETL_MODULATE:C3D_ETL_NONE));
  for(int i=0;i<n;i++){
   C3D_VTCF* p=(C3D_VTCF*)v[i];
+  if(checking==2){
+   if(State.BlendSrc==C3D_EASRC_DSTCLR){
+    assert(State.ZCmp==C3D_EZCMP_EQUAL && State.ZMode==C3D_EZMODE_TESTON);
+    assert(State.BlendDst==C3D_EADST_INVSRCALPHA);
+    assert(p->r==255 && p->a==127.5f && p->w==1.f/64);
+   }else assert(State.ZMode==C3D_EZMODE_TESTON_WRITEZ);
+   continue;
+  }
   if(checking){
    assert(State.BlendSrc==C3D_EASRC_ONE);
    assert(State.BlendDst==(additive ? C3D_EADST_ONE : C3D_EADST_ZERO));
@@ -99,34 +107,76 @@ void UCIFRenderDevice::CifRenderList(C3D_VLIST v,int n){
  d.VQModulate=0;expectedMod=0;additive=0;red=green=blue=255;
  d.DrawComplexSurface(&frame,surface,f);d.FlushBatch();
  assert(draws==34);
+ // Reconstruct the centre from projected coordinates, including in-place expansion.
+ FCifLightmap map;
+ BYTE levels[3*3*4]={0};
+ levels[4*4+2]=100;
+ FMipmapBase mid={3,3,levels};
+ lm.Mips[0]=&mid;
+ lm.USize=lm.VSize=3;
+ assert(CifPrepareLightmap(&lm,map));
+ C3D_VTCF ring[6]={0};
+ for(int n=0;n<4;n++){
+  ring[n].x=(n==1||n==2)?100.f:0.f;
+  ring[n].y=n>=2?100.f:0.f;
+  ring[n].s=ring[n].x*.005f;ring[n].t=ring[n].y*.005f;
+  ring[n].w=.5f;ring[n].a=255;
+ }
+ assert(CifRefineLight(ring,4,ring,map,1,1,0,0,1,1,1,NULL,1,1,1)==6);
+ assert(ring[0].x==50 && ring[0].y==50 && ring[0].r==200 && ring[0].g==0);
+ assert(!memcmp(ring+1,ring+5,sizeof(*ring)));
+ levels[4*4+2]=0;
+ assert(!CifRefineLight(ring+1,4,ring,map,1,1,0,0,1,1,1,NULL,1,1,1));
+ float curve[256];
+ for(int k=0;k<256;k++)curve[k]=(float)sqrt(k*255.f);
+ assert(CifCurve(curve,0)==0 && CifCurve(curve,255)==255);
+ assert(CifCurve(curve,64.5f)>128 && CifCurve(curve,64.5f)<129);
+ checking=2;d.UseDetailTextures=1;d.VQModulate=expectedMod=1;
+ surface.LightMap=NULL;ti.MaxColor=NULL;
+ FTextureInfo detail={64,64,1,1}; surface.DetailTexture=&detail;
+ d.DrawComplexSurface(&frame,surface,f);d.FlushBatch();
+ assert(d.StatDetail==0 && draws==35);
+ for(int h=0;h<4;h++)a[h].Point=a[h].Point*(1.f/64.f);
+ f.MapCoords.Origin=a[0].Point;
+ d.DrawComplexSurface(&frame,surface,f);d.FlushBatch();
+ assert(d.StatDetail==1 && draws==37 && d.State.BlendDst==C3D_EADST_ZERO);
+ surface.PolyFlags=PF_Masked;
+ d.DrawComplexSurface(&frame,surface,f);d.FlushBatch();
+ assert(d.StatDetail==1 && draws==38);
  return 0;
 }
 '''
 # Exercise the actual constructor assignments and ini reads with missing and explicit keys.
 r=frame['r']
-keys=('UseLightmaps','VQModulate','WorldLightFloor','UseMipmaps','UseBlitPresent',
+keys=('UseVQBilinear','WorldGamma','UseAdaptiveLighting','UseDetailTextures','UseLightmaps','VQModulate','WorldLightFloor','UseMipmaps','UseBlitPresent',
       'VQPlace','VQTile','VQMips','UseBilinear','ShinySurfaces','VolumetricLighting')
 defaults=r[r.index('void UCIFRenderDevice::SetOptionDefaults'):r.index('        StatCifErrs ')]
 init='\n'.join(l for l in defaults.splitlines() if l.strip().split(' ',1)[0] in keys)
-reads='\n'.join(l for l in r.splitlines() if ('CifCfg' in l and any('TEXT("'+key+'")' in l for key in ('UseLightmaps','VQModulate','WorldLightFloor'))) or 'WorldLightFloor = Clamp(' in l)
+reads='\n'.join(l for l in r.splitlines() if ('CifCfg' in l and any('TEXT("'+key+'")' in l for key in ('UseLightmaps','VQModulate','WorldLightFloor','UseAdaptiveLighting','UseDetailTextures'))) or 'WorldLightFloor = Clamp(' in l)
 code=code.replace('int main(){', r'''
 typedef int BITFIELD;
 int CifCfgSection;
 struct Config {
  int supplied,level;
  void GetInt(int,const TCHAR*,int& x){if(supplied)x=level;}
- void GetBool(int,const TCHAR*,int& x){if(supplied)x=0;}
+ void GetBool(int,const TCHAR* key,int& x){
+  if(supplied)x=(supplied==2 && !strcmp(key,"UseAdaptiveLighting")) ||
+                (supplied==3 && !strcmp(key,"UseDetailTextures"));
+ }
 } config,*GConfig=&config;
 '''+frame['cut']('static void CifCfgBool','UBOOL UCIFRenderDevice::SetRes')+r'''
 int main(){
  const int Enabled=1;
  int UseLightmaps,VQMips,VQModulate,WorldLightFloor,UseMipmaps,UseBlitPresent;
+ int UseVQBilinear,WorldGamma,UseAdaptiveLighting,UseDetailTextures;
  int VQPlace,VQTile,UseBilinear,ShinySurfaces,VolumetricLighting;
  for(int j=0;j<4;j++){
   config.supplied=j;config.level=j==1?0:(j==2?-1:101);
 '''+init+reads+r'''
+  assert(UseAdaptiveLighting==(j==2) && UseDetailTextures==(j==3));
   if(!j){
    assert(UseLightmaps==1 && VQModulate==1 && WorldLightFloor==35);
+   assert(UseVQBilinear && WorldGamma==100 && !UseAdaptiveLighting && !UseDetailTextures);
    assert(UseMipmaps && !UseBlitPresent && VQPlace && !VQTile && !VQMips);
    assert(!UseBilinear && ShinySurfaces && VolumetricLighting);
   }

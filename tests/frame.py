@@ -90,7 +90,7 @@ struct FColor {BYTE B,G,R,A;};
 struct FMipmapBase {int USize,VSize;BYTE* DataPtr;};
 #define appFloor floor
 struct FTextureInfo{int USize,VSize;float UScale,VScale;FVector Pan;TextureObj* Texture; int Format,NumMips,UClamp,VClamp; FMipmapBase* Mips[1]; FColor *Palette,*MaxColor;};
-struct FSurfaceInfo{DWORD PolyFlags;FTextureInfo *Texture,*LightMap,*FogMap;};
+struct FSurfaceInfo{DWORD PolyFlags;FTextureInfo *Texture,*LightMap,*FogMap,*DetailTexture;};
 struct FCifTexture{C3D_HTX hTX;int bVQ,bMipMapped;};
 enum {PF_Masked=1,PF_Invisible=2,PF_Modulated=4,PF_Highlighted=8,PF_Translucent=16,PF_NoSmooth=32,PF_Unlit=64,PF_Selected=128,PF_Occlude=256,GIsEditor=0};
 '''+cut('struct FCifLight','// Working vertex')+r'''
@@ -112,6 +112,7 @@ struct UCIFRenderDevice {
  int Recording; C3D_EC QueueCommand(INT,DWORD,const C3D_VTCF*); int bFrameActive,bFrameDrawn,bHasZBuffer,FlipZ,FlipY,SizeX,SizeY,Presented,StatCifErrs,UseDither;
  int RenderBeginFails,FrameCounter,hRC,SubmitSerial,ZClearSerial,LockBackFails;
  int StatSurfs,StatPolys,StatTexSwitches,StatBatches,BatchNumTris,BatchMaxTris;
+ int UseVQBilinear,UseAdaptiveLighting,UseDetailTextures,WorldGamma,StatRefined,StatDetail;float LightCurve[256];
  int SupportsFogMaps,StatFogMaps,WorldLightFloor,VQModulate,UseMipmaps,UseBilinear,UseLightmaps;
  C3D_VTCF Verts[CIF_MAX_VERTS],*BatchVerts;
  void** BatchPtrs;
@@ -148,7 +149,7 @@ void UCIFRenderDevice::CifRenderList(C3D_VLIST v,int n){
 }
 int main(){
  static Surface z;
- static UCIFRenderDevice d;
+ static UCIFRenderDevice d;d.WorldGamma=100;d.UseVQBilinear=1;
  FCifDDraw& dd=d.DDraw;
  dd.ZSurf=&z;dd.Width=d.SizeX=400;dd.Height=d.SizeY=300;d.bHasZBuffer=1;
  z.z[100][400]=999;z.fail=1;
@@ -188,7 +189,7 @@ int main(){
  // Inspect the queued fan before a flush. Vertices on the near plane
  // must bypass the scratch buffer, while both crossing edges need clipping.
  {
-  static UCIFRenderDevice world;
+  static UCIFRenderDevice world;world.WorldGamma=100;world.UseVQBilinear=1;
   world.BatchVerts=pool;world.BatchPtrs=ptr;world.BatchMaxTris=4;
   world.bFrameActive=1;world.tex.hTX=&ti;
   for(int q=0;q<4;q++){

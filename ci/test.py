@@ -14,8 +14,8 @@ messages = (root / "CIFDrv.int").read_text(encoding="latin1")
 page = 'Preferences=(Caption="ATI 3D CIF",Parent="Advanced Options",Class=CIFDrv.CIFRenderDevice,Immediate=False)'
 if messages.count(page) != 1:
     raise SystemExit("Missing or duplicate Advanced Options page")
-visible = {"UseBilinear", "UseMipmaps", "UseBlitPresent", "UseDither",
-           "UseLightmaps", "MaxTextureCacheMB", "VQTile", "WorldLightFloor"}
+visible = {"UseBilinear", "UseVQBilinear", "WorldGamma", "UseMipmaps", "UseBlitPresent", "UseDither",
+           "UseAdaptiveLighting", "UseDetailTextures", "UseLightmaps", "MaxTextureCacheMB", "VQTile", "WorldLightFloor"}
 if set(options) != visible or len(options) != len(visible):
     raise SystemExit(f"Unexpected renderer settings: {options}")
 for option in options:

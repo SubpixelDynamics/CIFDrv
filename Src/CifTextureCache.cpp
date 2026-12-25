@@ -975,25 +975,71 @@ static void CifConvertMipDisplay( FMipmapBase* Mip, const WORD* Pal16, INT Fmt,
         }
 }
 
-// Synthesize the mip level (W x H) that sits StepBits halvings BELOW the last
-// engine-provided level, by point-sampling that level the way Epic's
-// OpenGLDrv builds its GL chain (gold/OpenGLDrv/Src/OpenGL.cpp, StepBits
-// logic: output texel (x,y) reads source (x<<StepBits, y<<StepBits) wrapped).
-// Src is a system-memory scratch copy of the CONVERTED last engine level
-// (reading back from video memory would stall the chip).
-static void CifSynthMipDisplay( const WORD* Src, INT SU, INT SV,
-                                WORD* Dst, INT W, INT H, INT StepBits )
+// Only fill missing engine levels. Filter the preceding system-memory
+// level so a distant surface retains its average colour. Duplicate the
+// last row/column for 1D tails and preserve at least half mask coverage.
+static void CifSynthMipDisplay( const WORD* Src, INT SU, INT SV, WORD* Dst,
+                                C3D_ETEXFMT Fmt, INT Masked, WORD Key )
 {
-        INT x, y;
-        for( y=0; y<H; y++ )
+        const INT Is565 = Fmt==C3D_ETF_RGB565;
+        const INT Shift = Is565 ? 11 : 10;
+        const INT Green = Is565 ? 63 : 31;
+        // All four packed channels fit in two independent sums. The gaps
+        // between R/B and A/G absorb the carries. Recover A/G by subtraction.
+        const DWORD RB = Is565 ? 0xf81f : 0x7c1f;
+        const DWORD GA = Is565 ? 0x07e0 : 0x83e0;
+        const DWORD RoundRB = Is565 ? 0x1002 : 0x0802;
+        const DWORD RoundGA = Is565 ? 0x0040 : 0x10040;
+        const INT DX = SU>1 ? 1 : 0;
+        // The destination is floor(size/2), clamped to one texel.
+        const INT EndX = SU-DX;
+        const INT EndY = SV-(SV>1 ? 1 : 0);
+        for( INT y=0; y<EndY; y+=2 )
         {
-                const WORD* Row = Src + ((y << StepBits) & (SV - 1)) * SU;
-                WORD* Out = Dst + y * W;
-                for( x=0; x<W; x++ )
-                        Out[x] = Row[(x << StepBits) & (SU - 1)];
+                const WORD* A = Src+y*SU;
+                const WORD* B = SV>1 ? A+SU : A;
+                if( !Masked && DX )
+                {
+                        for( INT u=0; u<EndX; u+=2 )
+                        {
+                                DWORD P=A[u], Q=A[u+1], S=B[u], T=B[u+1];
+                                DWORD SumRB=(P&RB)+(Q&RB)+(S&RB)+(T&RB);
+                                DWORD SumGA=P+Q+S+T-SumRB;
+                                *Dst++=(WORD)((((SumRB+RoundRB)>>2)&RB) |
+                                              (((SumGA+RoundGA)>>2)&GA));
+                        }
+                        continue;
+                }
+                for( INT x=0; x<EndX; x+=2 )
+                {
+                        WORD T[4] = { A[x],A[x+DX],B[x],B[x+DX] };
+                        INT R=0,G=0,Blue=0,Count=0,Coverage=0;
+                        for( INT k=0; k<4; ++k )
+                        {
+                                WORD P=T[k];
+                                if( Is565 ? P!=Key : (P&0x8000)!=0 ) ++Coverage;
+                                else if( Masked ) continue;
+                                R+=(P>>Shift)&31; G+=(P>>5)&Green; Blue+=P&31;
+                                ++Count;
+                        }
+                        if( Masked && Coverage<2 )
+                        {
+                                *Dst++ = Is565 ? Key : 0;
+                                continue;
+                        }
+                        INT Round=Count/2;
+                        WORD Value;
+                        if( Count==4 )
+                                Value=(WORD)((((R+2)>>2)<<Shift) | (((G+2)>>2)<<5) | ((Blue+2)>>2));
+                        else
+                                Value=(WORD)((((R+Round)/Count)<<Shift) |
+                                        (((G+Round)/Count)<<5) | ((Blue+Round)/Count));
+                        if( !Is565 && Coverage>=2 ) Value|=0x8000;
+                        if( Is565 && Masked && Value==Key ) Value^=1;
+                        *Dst++=Value;
+                }
         }
 }
-
 
 /*---------------------------------------------------------------------------------------
         2.3.1 VQ support: pre-converted .VQT textures (UVQConv output),
@@ -1910,16 +1956,10 @@ C3D_BOOL FCifTextureCache::StageTexture( FCifStaged* S, FTextureInfo* Info, C3D_
                 }
                 else
                 {
-                        // Synthesized tail level: point-sample the CONVERTED
-                        // last engine level, which is ALREADY in system RAM at
-                        // LevelOffset[NumEngineMips-1] (Epic OpenGLDrv StepBits
-                        // logic - no scratch copy needed here).
-                        INT SrcLevel = NumEngineMips - 1;
-                        INT StepBits = i - SrcLevel;
-                        INT SW = Max( 1, Info->Mips[0]->USize >> SrcLevel );
-                        INT SH = Max( 1, Info->Mips[0]->VSize >> SrcLevel );
-                        CifSynthMipDisplay( (const WORD*)( (BYTE*) S->Texels + S->LevelOffset[SrcLevel] ),
-                                            SW, SH, Dst, W, H, StepBits );
+                        const INT Prev=i-1;
+                        CifSynthMipDisplay( (const WORD*)((BYTE*)S->Texels+S->LevelOffset[Prev]),
+                                Max(1,Info->Mips[0]->USize>>Prev), Max(1,Info->Mips[0]->VSize>>Prev),
+                                Dst, TexFormat, Masked, Info->Format==TEXF_P8 ? Pal16[0] : 0 );
                 }
                 RunOff += (DWORD) LevelSize[i];
                 DWORD Pad=CifAlignUp(RunOff)-RunOff;

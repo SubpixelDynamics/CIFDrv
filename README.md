@@ -175,23 +175,32 @@ upgrading, remove individual keys to try their new defaults.
 | `UseLightmaps` | 1 | Disable for a full-bright lighting comparison. |
 | `VolumetricLighting` | 1 | Disable to turn off fog effects. |
 | `ShinySurfaces` | 1 | Disable to skip reflections on floors and mirrors. |
-| `UseDither` | 1 | Disable if the 16-bit colour pattern bothers you. |
-| `UseBilinear` | 0 | Enable to smooth magnified textures. |
+| `UseDither` | 1 | Leave on to reduce banding and blotchy shadows in 16-bit mode. |
+| `WorldGamma` | 100 | Adjust lightmap midtones from 50 to 200. Try 115 for brighter midtones or 85 for darker ones. |
+| `UseBilinear` | 0 | Enable to smooth magnified ordinary textures. |
+| `UseVQBilinear` | 1 | Set to 0 for sharper VQ textures. Check for shimmer in motion. |
 | `UseMipmaps` | 1 | Disable if ordinary textures look blurry or texture memory runs low. |
 | `VQMips` | 0 | Enable to use available mip chains on converted textures. |
 | `VQTile` | 0 | Enable to try tiled VQ index maps on your card. Turn off if textures look scrambled. |
 | `VQPlace` | 1 | Use separate DirectDraw surfaces for eligible VQ textures. Set to 0 to use the shared video memory arena for all textures. |
-| `MaxTextureCacheMB` | 2 | Keep this budget at 640�480 on a 4 MB board. Zero removes the soft limit. |
+| `MaxTextureCacheMB` | 2 | Keep this budget at 640×480 on a 4 MB board. Zero removes the soft limit. |
 | `UseBlitPresent` | 0 | Enable to try copying frames to the screen if page flipping is slow on your card. |
 
-CIFDrv restores the original palette colours for both VQ and ordinary
-world textures. Existing VQ files work without reconversion. Bright
+CIFDrv restores palette colours on world surfaces, actors and UI tiles.
+Existing VQ files work without reconversion. Bright
 lightmapped surfaces can take an extra draw to preserve highlights.
 
 `UseMipmaps` and `VQMips` are independent. The defaults reduce shimmer on
 distant ordinary textures and keep converted VQ textures at one level.
+Both filters respect engine requests for point sampling. With
+`VQMips=1`, converted textures with multiple levels use mip filtering
+independently of `UseMipmaps`.
 If DirectDraw cannot allocate a separate surface for a VQ texture,
 CIFDrv falls back to the shared arena.
+
+`WorldLightFloor` lifts the darkest areas. `WorldGamma` then adjusts
+the lighting curve before palette correction. Leave it at 100 for the
+original response. The curve leaves menus, actors and fog alone.
 
 With `UseBlitPresent=1`, look for `DirectDraw Blt succeeded` in the log.
 If the driver cannot blit, CIFDrv falls back to flipping until the next
@@ -199,12 +208,17 @@ mode change or restart. `UseVSync` applies only to flips.
 
 ## Experimental rendering options
 
-These options default to off. To try one, add it under
-`[CIFDrv.CIFRenderDevice]`, set it to `1` and restart the game.
+These options default to off. In Unreal Gold, enter `preferences` and open
+**Advanced Options → ATI 3D CIF** to try **Use adaptive lighting** or
+**Use detail textures**. Adaptive lighting requires **Use lightmaps**.
+You can also enable any option below by setting it to `1` under
+`[CIFDrv.CIFRenderDevice]` in the game INI. Restart the game after changes.
 Compare the same scene with the option off before keeping it enabled.
 
 | Setting | What to check |
 |---|---|
+| `UseAdaptiveLighting` | Samples the centre of large lightmapped polygons. Check shadow edges, coloured lighting and frame rate. |
+| `UseDetailTextures` | Adds a fading detail layer on nearby opaque surfaces. Check stonework up close, texture memory use and frame rate. |
 | `UseDepthRanges` | Keeps distant sky and foreground geometry in one CIF pass when their depths fit. Leave `UseDepthQuad` and `FlipZ` off. Check sky edges, portals, weapons and fog for missing pixels. |
 | `UseDepthQuad` | Clears depth between scenes without ending the CIF pass. Disable it if you see colour changes or objects drawing through walls. |
 | `EarlyColorClear` | Tries to clear the back buffer before recording geometry. If the flip is pending or the driver rejects the request, CIFDrv clears it before drawing. |

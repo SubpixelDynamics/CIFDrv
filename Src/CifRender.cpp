@@ -331,6 +331,10 @@ void UCIFRenderDevice::SetOptionDefaults( BITFIELD Enabled )
         Coronas              = Enabled;
         HighDetailActors     = Enabled;
         UseBilinear        = 0;
+        UseVQBilinear      = Enabled;
+        UseAdaptiveLighting = 0;
+        UseDetailTextures  = 0;
+        WorldGamma         = 100;
         UseMipmaps         = Enabled;
         UsePrecache        = 1;
         EarlyColorClear    = 0;
@@ -1039,8 +1043,7 @@ UBOOL UCIFRenderDevice::Init( UViewport* InViewport, INT NewX, INT NewY, INT New
         PrefersDeferredLoad  = UsePrecache;
 #endif
 #if defined(CIFDRV_ENGINE_UT)
-        DetailTextures       = 0;   // UT-only member: the vertex-lit path cannot
-                                    // afford a second textured pass on a Rage Pro.
+        DetailTextures       = UseDetailTextures;
 #endif
 
         // No strings are needed here. Keep the Win98 import table ANSI.
@@ -1301,6 +1304,20 @@ UBOOL UCIFRenderDevice::SetRes( INT NewX, INT NewY, INT NewColorBytes, UBOOL Ful
         // CifCfgBool/CifCfgInt comment above for why the LoadConfig path
         // is dead code on Unreal 226).  Two lines below prove the reads.
         CifCfgBool( TEXT("UseBilinear"),      UseBilinear );
+        CifCfgBool( TEXT("UseVQBilinear"),    UseVQBilinear );
+        CifCfgBool( TEXT("UseAdaptiveLighting"), UseAdaptiveLighting );
+        CifCfgBool( TEXT("UseDetailTextures"), UseDetailTextures );
+#if defined(CIFDRV_ENGINE_UT)
+        DetailTextures = UseDetailTextures;
+#endif
+        CifCfgInt( TEXT("WorldGamma"), WorldGamma );
+        WorldGamma=Clamp(WorldGamma,50,200);
+        if( WorldGamma!=100 )
+                for( INT j=0; j<256; ++j )
+                        LightCurve[j]=(FLOAT)(255.0*pow(j/255.0,100.0/WorldGamma));
+        StatRefined=StatDetail=0;
+        debugf(NAME_Init,TEXT("CIFDrv quality: VQbilinear=%i adaptive=%i detail=%i gamma=%i"),
+                (INT)UseVQBilinear,(INT)UseAdaptiveLighting,(INT)UseDetailTextures,WorldGamma);
         CifCfgBool( TEXT("UseMipmaps"),       UseMipmaps );
         CifCfgBool( TEXT("UsePrecache"),      UsePrecache );
 #if CIFDRV_ENGINE == 2
@@ -1992,6 +2009,8 @@ void UCIFRenderDevice::Lock( FPlane InFlashScale, FPlane InFlashFog, FPlane Scre
                         TexCache.GetVQRealtimeSkips(), (INT) StatCifErrs, (INT)Presented, (INT)FlipFailures, TexCache.GetEvictions(), TexCache.GetVQRegOK() );
         if( LogStats && FrameCounter > 1 && (FrameCounter % StatInterval) == 0 && CifDepthMax >= 0.0f )
                 debugf( NAME_Log, TEXT("CIFDrv depth: zmin=%.0f zmax=%.0f (native 16-bit z)"), CifDepthMin, CifDepthMax );
+        if( LogStats && (UseAdaptiveLighting || UseDetailTextures) && FrameCounter%StatInterval==0 )
+                debugf(NAME_Log,TEXT("CIFDrv quality totals: refined=%i detail=%i"),StatRefined,StatDetail);
         if( StatFogMaps && LogStats && FrameCounter%StatInterval==0 )
                 debugf(NAME_Log,TEXT("CIFDrv fog maps drawn=%i"),StatFogMaps);
         StatFogMaps = 0;
@@ -2220,20 +2239,14 @@ void UCIFRenderDevice::SetupFilter( FCifTexture* Tex, DWORD PolyFlags )
         }
         SetTMapEnable( 1, Tex->hTX );
         C3D_ETEXFILTER F;
-        // 2.3.4: VQ textures get the SDK sample's exact filter choice
-        // (RProEx4.cpp: "Select the filtering mode used for VQ texture" ->
-        // C3D_ETFILT_MIN2BY2_MAG2BY2).  The mip-filter branch below is never
-        // reached for VQ in the default build because VQ registers
-        // single-level (bMipMap=FALSE) unless the VQMips experiment is on.
-        if( Tex->bVQ )
-                F = ( PolyFlags & PF_NoSmooth ) ? C3D_ETFILT_MINPNT_MAGPNT
-                                                : C3D_ETFILT_MIN2BY2_MAG2BY2;
-        else if( PolyFlags & PF_NoSmooth )
+        // VQ registration and filtering are independent of ordinary mipmaps.
+        const UBOOL Smooth = Tex->bVQ ? UseVQBilinear : UseBilinear;
+        if( PolyFlags & PF_NoSmooth )
                 F = C3D_ETFILT_MINPNT_MAGPNT;
-        else if( Tex->bMipMapped && UseMipmaps )
-                F = UseBilinear ? C3D_ETFILT_MIPLIN_MAG2BY2 : C3D_ETFILT_MIPLIN_MAGPNT;
+        else if( Tex->bMipMapped && (Tex->bVQ || UseMipmaps) )
+                F = Smooth ? C3D_ETFILT_MIPLIN_MAG2BY2 : C3D_ETFILT_MIPLIN_MAGPNT;
         else
-                F = UseBilinear ? C3D_ETFILT_MIN2BY2_MAG2BY2 : C3D_ETFILT_MINPNT_MAGPNT;
+                F = Smooth ? C3D_ETFILT_MIN2BY2_MAG2BY2 : C3D_ETFILT_MINPNT_MAGPNT;
         SetFilter( F );
 }
 
@@ -2282,6 +2295,67 @@ static INT CifClipNearCpx( const FCifCpxVert* In, INT NIn, FCifCpxVert* Out )
 static FORCEINLINE const FColor* CifPaletteMax( const FTextureInfo& Info, const FCifTexture* Tex, UBOOL ModulateVQ )
 {
         return Info.Format==TEXF_P8 && (!Tex->bVQ || ModulateVQ) ? Info.MaxColor : NULL;
+}
+
+// Gamma affects the lightmap contribution only. Preserve fractional
+// samples between table entries and avoid pow() in the draw loop.
+static FORCEINLINE FLOAT CifCurve( const FLOAT* Table, FLOAT X )
+{
+        INT I=(INT)X;
+        return I>=255 ? 255.f : Table[I]+(Table[I+1]-Table[I])*(X-I);
+}
+
+static FORCEINLINE void CifWorldLight( C3D_VTCF& V, FLOAT Weight, const FLOAT* Curve )
+{
+        if( Weight!=1.f )
+        {
+                V.r=255.f-(255.f-V.r)*Weight;
+                V.g=255.f-(255.f-V.g)*Weight;
+                V.b=255.f-(255.f-V.b)*Weight;
+        }
+        if( Curve )
+        {
+                V.r=CifCurve(Curve,V.r);
+                V.g=CifCurve(Curve,V.g);
+                V.b=CifCurve(Curve,V.b);
+        }
+}
+
+// A convex screen-clipped ring has an interior mean. Average projected
+// attributes, then recover perspective-correct map coordinates from S/T/W.
+// Leave all boundary vertices intact so neighbours need no shared splits.
+static INT CifRefineLight( const C3D_VTCF* Ring, INT N, C3D_VTCF* Out,
+        const FCifLightmap& Map, FLOAT USize, FLOAT VSize, FLOAT DU, FLOAT DV,
+        FLOAT LUMult, FLOAT LVMult, FLOAT Weight, const FLOAT* Curve,
+        FLOAT R, FLOAT G, FLOAT B )
+{
+        FLOAT Area=0;
+        C3D_VTCF C;
+        appMemzero(&C,sizeof(C));
+        for( INT i=0; i<N; ++i )
+        {
+                const C3D_VTCF& A=Ring[i];
+                const C3D_VTCF& Next=Ring[i+1<N ? i+1 : 0];
+                Area+=A.x*Next.y-A.y*Next.x;
+                C.x+=A.x; C.y+=A.y; C.z+=A.z; C.w+=A.w;
+                C.s+=A.s; C.t+=A.t; C.r+=A.r; C.g+=A.g; C.b+=A.b;
+        }
+        if( fabs(Area)<2048.f || C.w<=0.f ) return 0;
+        const FLOAT Inv=1.f/N;
+        const FLOAT U=(C.s/C.w*USize+DU)*LUMult;
+        const FLOAT V=(C.t/C.w*VSize+DV)*LVMult;
+        FLOAT AvgR=C.r*Inv,AvgG=C.g*Inv,AvgB=C.b*Inv;
+        CifSampleLightmap(Map,U,V,&C);
+        CifWorldLight(C,Weight,Curve);
+        C.r*=R; C.g*=G; C.b*=B;
+        if( fabs(C.r-AvgR)<16 && fabs(C.g-AvgG)<16 && fabs(C.b-AvgB)<16 )
+                return 0;
+        C.x*=Inv; C.y*=Inv; C.z*=Inv; C.w*=Inv;
+        C.s*=Inv; C.t*=Inv; C.a=255.f;
+        // Expand in place when the ring did not need clipping.
+        memmove(Out+1,Ring,N*sizeof(*Ring));
+        Out[0]=C; Out[N+1]=Out[1];
+        return N+2;
 }
 
 // Texture acquisition used by every draw path.  A realtime-changed texture
@@ -2341,6 +2415,13 @@ void UCIFRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surf
         FTextureInfo* Fog = SupportsFogMaps ? Surface.FogMap : NULL;
         FTextureInfo* LM = (UseLightmaps && !(Surface.PolyFlags & PF_Unlit)
                 && (!Tex->bVQ || VQModulate)) ? Surface.LightMap : NULL;
+        const FLOAT* Curve = WorldGamma!=100 && !Blended ? LightCurve : NULL;
+        FTextureInfo* Detail = UseDetailTextures && !Blended && bHasZBuffer &&
+                !(Surface.PolyFlags & (PF_Unlit|PF_Masked|PF_Selected)) &&
+                (!Tex->bVQ || VQModulate) ? Surface.DetailTexture : NULL;
+        if( Detail && (!Detail->UScale || !Detail->VScale || !Detail->USize || !Detail->VSize) )
+                Detail=NULL;
+        FCifTexture* DetailTex=NULL;
         FCifLightmap FogMap;
         FLOAT FogUPan=0, FogVPan=0;
         if( Fog && (!Fog->USize || !Fog->VSize || !Fog->UScale || !Fog->VScale
@@ -2502,13 +2583,8 @@ void UCIFRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surf
                                         if( LM )
                                         {
                                                 CifSampleLightmap( Map, LU * LUMult, LV * LVMult, V, Pass );
-                                                // Blend toward unlit white before clipping. Keep full light unchanged.
-                                                if( !Pass && WorldLightFloor )
-                                                {
-                                                        V->r = 255.f - (255.f - V->r) * LightWeight;
-                                                        V->g = 255.f - (255.f - V->g) * LightWeight;
-                                                        V->b = 255.f - (255.f - V->b) * LightWeight;
-                                                }
+                                                if( !Pass && (WorldLightFloor || Curve) )
+                                                        CifWorldLight(*V,LightWeight,Curve);
                                         }
                                         else
                                                 V->r = V->g = V->b = 255.f;
@@ -2574,6 +2650,18 @@ void UCIFRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surf
                                         StatFogMaps++;
                                 }
                         }
+                        if( UseAdaptiveLighting && !Pass && LM && !Blended &&
+                            !(Surface.PolyFlags & (PF_Selected|PF_Masked)) && NC+2<=CIF_CLIP_MAX )
+                        {
+                                INT Refined=CifRefineLight(ScreenClipped,NC,Verts,Map,
+                                        1.f/UMult,1.f/VMult,UPan-LUPan,VPan-LVPan,
+                                        LUMult,LVMult,LightWeight,Curve,ScaleR,ScaleG,ScaleB);
+                                if( Refined )
+                                {
+                                        ScreenClipped=Verts; NC=Refined;
+                                        StatRefined++;
+                                }
+                        }
                         // CIF modulation is limited to 255. Split only visible
                         // overbright polygons into two equal contributions, preserving
                         // smooth interpolation, masking and the original depth test.
@@ -2608,6 +2696,49 @@ void UCIFRenderDevice::DrawComplexSurface( FSceneNode* Frame, FSurfaceInfo& Surf
                                 SetBlend(C3D_EASRC_ONE,C3D_EADST_ONE);
                                 SubmitTriangles( C3D_EPRIM_TRI, NC, ScreenClipped );
                                 SetBlend(C3D_EASRC_ONE,C3D_EADST_ZERO);
+                        }
+
+                        // The same projected fan and depth values cover the base.
+                        // DSTCLR + INVSRCALPHA gives dst*(1+fade*(detail-0.5)).
+                        // Fade to the identity before dropping distant polygons.
+                        if( !Pass && Detail )
+                        {
+                                for( i=0; i<NC; ++i )
+                                        if( ScreenClipped[i].w>1.f/380.f ) break;
+                                if( i==NC ) continue;
+                                if( !DetailTex )
+                                {
+                                        DetailTex=AcquireTexture(Detail,0);
+                                        if( !DetailTex || (DetailTex->bVQ && !VQModulate) )
+                                        {
+                                                Detail=NULL;
+                                                continue;
+                                        }
+                                }
+                                const FColor* D=CifPaletteMax(*Detail,DetailTex,VQModulate);
+                                const FLOAT SU=1.f/(Detail->UScale*Detail->USize);
+                                const FLOAT SV=1.f/(Detail->VScale*Detail->VSize);
+                                C3D_VTCF Layer[CIF_CLIP_MAX];
+                                for( i=0; i<NC; ++i )
+                                {
+                                        const C3D_VTCF& A=ScreenClipped[i];
+                                        C3D_VTCF& V=Layer[i];
+                                        V=A;
+                                        V.s=(A.s/UMult+(UPan-Detail->Pan.X)*A.w)*SU;
+                                        V.t=(A.t/VMult+(VPan-Detail->Pan.Y)*A.w)*SV;
+                                        FLOAT Fade=A.w>1.f/380.f ? Min(1.f,(380.f-1.f/A.w)/284.f) : 0.f;
+                                        V.r=Fade*(D && D->R ? D->R : 255.f);
+                                        V.g=Fade*(D && D->G ? D->G : 255.f);
+                                        V.b=Fade*(D && D->B ? D->B : 255.f);
+                                        V.a=Fade*127.5f;
+                                }
+                                SetupFilter(DetailTex,0);
+                                SetZMode(C3D_EZCMP_EQUAL,C3D_EZMODE_TESTON);
+                                SetBlend(C3D_EASRC_DSTCLR,C3D_EADST_INVSRCALPHA);
+                                SubmitTriangles(C3D_EPRIM_TRI,NC,Layer);
+                                StatDetail++;
+                                SetPolyBlend(Tex,Surface.PolyFlags);
+                                SetupFilter(Tex,Surface.PolyFlags);
                         }
 
                         // UnrealEd selection highlight (OpenGLDrv parity).
@@ -2772,7 +2903,10 @@ void UCIFRenderDevice::DrawGouraudPolygon( FSceneNode* Frame, FTextureInfo& Info
                 SetTMapEnable( 0, NULL );
                 SetTMapLight( C3D_ETL_NONE );
                 SetBlend( C3D_EASRC_ONE, C3D_EADST_INVSRCALPHA );
-                SetZMode( C3D_EZCMP_LEQUAL, C3D_EZMODE_TESTON );  // 2.2.3: pass on equal z like Epic's overlay passes
+                // Only the surviving masked fragments wrote depth in the base pass.
+                SetTexOp( C3D_ETEXOP_NONE );
+                SetZMode( (PolyFlags & PF_Masked) ? C3D_EZCMP_EQUAL : C3D_EZCMP_LEQUAL,
+                          C3D_EZMODE_TESTON );
                 INT NF = 0;
                 for( i=0; i<NumPts && NF<CIF_MAX_VERTS; i++ )
                 {
